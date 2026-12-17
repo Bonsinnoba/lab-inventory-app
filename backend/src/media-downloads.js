@@ -1,3 +1,5 @@
+import { downloadArtifactMime, downloadFormatArgs } from './download-format.js';
+import { readServerStoragePressure } from './storage-pressure.js';
 import {titleFromDownloader,publishResourceTitle} from './resource-titles.js';
 import {reclaimFinishedAttempt,afterConfirmedFinish} from './download-retention.js';
 import { spawn } from 'node:child_process';
@@ -29,7 +31,6 @@ let stopping = false;
 const processes = new Map();
 const activeAttempts = new Map();
 
-function qualityFormat(quality) { const height = quality === 'best' ? null : Number.parseInt(quality, 10) || 720; if (!height) return 'bv*+ba/b'; return `bv*[height<=${height}]+ba/b[height<=${height}]/b`; }
 function ytDlpRuntimeArgs() { return process.execPath ? ['--js-runtimes', `node:${process.execPath}`] : []; }
 const terminating=new WeakSet();
 function terminate(child,force=false){
@@ -152,7 +153,7 @@ async function executeDownloadAttempt(client,candidate){
       const args=[...ytDlpRuntimeArgs(),'--no-playlist','--newline','--progress','--progress-template',
         'download:%(progress._percent_str)s|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.speed)s|%(progress.eta)s',
         '--print','after_move:LABOS_TITLE:%(title)j','--no-simulate',
-        '--restrict-filenames','-f',qualityFormat(job.quality),'--merge-output-format','mp4','--ffmpeg-location',FFMPEG,
+        '--restrict-filenames',...downloadFormatArgs(job.quality),'--ffmpeg-location',FFMPEG,
         '-o',path.join(dir,base+'.%(ext)s'),resource.url];
       const processOutput=await run(YTDLP,args,{jobId:job.id,onProgress:async p=>{
         try{
@@ -163,11 +164,11 @@ async function executeDownloadAttempt(client,candidate){
         }catch{/* Keep the process result authoritative; avoid unhandled callback rejection. */}
       }});
       const entries=await fs.readdir(dir);
-      const name=entries.find(n=>n.startsWith(base+'.')&&/\.(mp4|webm|mkv)$/i.test(n));
-      if(!name)throw new Error('Download produced no supported media file');
+      const name=entries.find(n=>downloadArtifactMime(n,base,job.quality));
+      if(!name)throw new Error('Download produced no file in the requested media format');
       const stat=await fs.stat(path.join(dir,name));
       if(!stat.isFile()||stat.size<=0)throw new Error('Download produced an empty media file');
-      media={name,title:titleFromDownloader(processOutput.stdout),size:stat.size,thumbnail,mime:name.endsWith('.mp4')?'video/mp4':name.endsWith('.webm')?'video/webm':'video/x-matroska'};
+      media={name,title:titleFromDownloader(processOutput.stdout),size:stat.size,thumbnail,mime:downloadArtifactMime(name,base,job.quality)};
     }
   }catch(error){
     await afterConfirmedFinish(()=>finishDownloadJob(client,job,resource,null,error),()=>reclaimFinishedAttempt(client,job,resource).catch(error=>console.warn("Download artifact retention deferred:",error.code||"storage verification failed")));
@@ -233,7 +234,7 @@ async function recoverInterruptedJobs(){
     }finally{client.release(true);}
   }
 }
-async function tick() { if(ticking)return; ticking=true; try { const settings=(await pool.query('SELECT * FROM media_download_settings WHERE id=1')).rows[0]; if(!settings?.enabled)return; const now=new Date(); const withinWindow=isWithinWindow(settings.window_start,settings.window_end,now); if(settings.mode==='scheduled'&&!withinWindow){const due=await pool.query(`SELECT id FROM resource_download_jobs WHERE status IN ('queued','scheduled') AND cancel_requested=FALSE AND scheduled_for IS NOT NULL AND scheduled_for<=CURRENT_TIMESTAMP LIMIT 1`);if(!due.rowCount)return;} const slots=Math.max(1,Math.min(3,settings.concurrent_downloads||1)); const active=await pool.query("SELECT COUNT(*)::int AS count FROM resource_download_jobs WHERE status='downloading'"); const available=Math.max(0,slots-active.rows[0].count); if(!available)return; let eligibility; if(settings.mode==='manual')eligibility='(scheduled_for IS NOT NULL AND scheduled_for<=CURRENT_TIMESTAMP)'; else if(settings.mode==='scheduled'&&!withinWindow)eligibility='(scheduled_for IS NOT NULL AND scheduled_for<=CURRENT_TIMESTAMP)'; else eligibility='(scheduled_for IS NULL OR scheduled_for<=CURRENT_TIMESTAMP)'; const jobs=await pool.query(`SELECT * FROM resource_download_jobs WHERE status IN ('queued','scheduled') AND cancel_requested=FALSE AND ${eligibility} ORDER BY priority DESC,scheduled_for NULLS FIRST,created_at ASC LIMIT $1`,[available]); await Promise.all(jobs.rows.map(job=>startJob(job))); } catch(err){console.error('Media download worker:',err.message);} finally{ticking=false;} }
+async function tick() { if(ticking)return; ticking=true; try { const settings=(await pool.query('SELECT * FROM media_download_settings WHERE id=1')).rows[0]; if(!settings?.enabled)return; if(await readServerStoragePressure()!=='normal')return; const now=new Date(); const withinWindow=isWithinWindow(settings.window_start,settings.window_end,now); if(settings.mode==='scheduled'&&!withinWindow){const due=await pool.query(`SELECT id FROM resource_download_jobs WHERE status IN ('queued','scheduled') AND cancel_requested=FALSE AND scheduled_for IS NOT NULL AND scheduled_for<=CURRENT_TIMESTAMP LIMIT 1`);if(!due.rowCount)return;} const slots=Math.max(1,Math.min(3,settings.concurrent_downloads||1)); const active=await pool.query("SELECT COUNT(*)::int AS count FROM resource_download_jobs WHERE status='downloading'"); const available=Math.max(0,slots-active.rows[0].count); if(!available)return; let eligibility; if(settings.mode==='manual')eligibility='(scheduled_for IS NOT NULL AND scheduled_for<=CURRENT_TIMESTAMP)'; else if(settings.mode==='scheduled'&&!withinWindow)eligibility='(scheduled_for IS NOT NULL AND scheduled_for<=CURRENT_TIMESTAMP)'; else eligibility='(scheduled_for IS NULL OR scheduled_for<=CURRENT_TIMESTAMP)'; const jobs=await pool.query(`SELECT * FROM resource_download_jobs WHERE status IN ('queued','scheduled') AND cancel_requested=FALSE AND ${eligibility} ORDER BY priority DESC,scheduled_for NULLS FIRST,created_at ASC LIMIT $1`,[available]); await Promise.all(jobs.rows.map(job=>startJob(job))); } catch(err){console.error('Media download worker:',err.message);} finally{ticking=false;} }
 // Observe committed requests even when yt-dlp emits no progress or the scheduler
 // is disabled. Only the worker owning the process signals it.
 async function observeStopRequests(){

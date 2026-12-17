@@ -1,3 +1,4 @@
+import { useLinkedRecord } from '../hooks/useLinkedRecord';
 import {useManualRefresh} from '../hooks/useManualRefresh';
 import { useEffect, useState, type FormEvent } from 'react';
 import CenteredDialog from '../components/CenteredDialog';
@@ -19,6 +20,7 @@ function readable(value: string) {
 }
 
 export default function UsersPage() {
+  const linked = useLinkedRecord();
   const manualRefresh=useManualRefresh();
   const me = getStoredUser();
   const queryClient = useQueryClient();
@@ -100,10 +102,10 @@ export default function UsersPage() {
   if (!can('users.view')) return <div className="p-6">Users access unavailable.</div>;
 
   const allUsers = users.data ?? [];
-  const filteredUsers = allUsers.filter(user =>
+  const filteredUsers = allUsers.filter(user => user.id===linked.id || (
     (!search || user.username.toLowerCase().includes(search.trim().toLowerCase())) &&
     (roleFilter === 'all' || user.role === roleFilter)
-  );
+  ));
   const permissionGroups = (profile.data?.permissions ?? []).reduce<Record<string, PermissionEntry[]>>((groups, permission) => {
     const group = permission.permission.split('.')[0] || 'Other';
     (groups[group] ??= []).push(permission);
@@ -132,7 +134,8 @@ export default function UsersPage() {
       <div className="flex flex-wrap items-center gap-3 border-b border-border p-4">
         <div className="relative min-w-[220px] flex-1"><Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-text-tertiary"/><input aria-label="Search users" value={search} onChange={event => setSearch(event.target.value)} className={`${input} pl-9 pr-9`} placeholder="Search by username…"/>{search && <button type="button" aria-label="Clear search" onClick={() => setSearch('')} className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-text-secondary hover:bg-surface-raised"><X size={14}/></button>}</div>
         <label className="sr-only" htmlFor="user-role-filter">Filter by role</label><select id="user-role-filter" className={`${input} w-auto min-w-36 capitalize`} value={roleFilter} onChange={event => setRoleFilter(event.target.value)}><option value="all">All roles</option>{roles.map(userRole => <option key={userRole} value={userRole}>{readable(userRole)}</option>)}</select>
-        <span className="text-xs text-text-secondary">{filteredUsers.length} of {allUsers.length} users</span>
+        {linked.id && users.isSuccess && !allUsers.some(user=>user.id===linked.id) && <span role="status" className="text-xs text-text-secondary">The linked user is unavailable in this workspace.</span>}
+   <span className="text-xs text-text-secondary">{filteredUsers.length} of {allUsers.length} users</span>
       </div>
       {users.isLoading ? <div className="space-y-3 p-5" aria-busy="true">{[1, 2, 3].map(row => <div key={row} className="h-12 animate-pulse rounded-md bg-surface-raised"/>)}</div> :
         users.error ? <div role="alert" className="m-4 rounded-md border border-status-danger/30 bg-status-danger/5 p-4 text-sm"><p className="font-medium text-status-danger">Unable to load users</p><p className="mt-1 text-text-secondary">{users.error.message}</p><button type="button" onClick={()=>manualRefresh.refresh(refreshUsers)} className="mt-3 text-accent hover:underline">Try again</button></div> :
@@ -140,7 +143,7 @@ export default function UsersPage() {
             <table className="user-directory-table w-full text-left text-sm">
               <thead className="bg-surface-raised/50 text-xs text-text-secondary border-b border-border"><tr><th scope="col" className="px-4 py-2.5 font-medium">User</th><th scope="col" className="px-3 py-2.5 font-medium">Role</th><th scope="col" className="user-secondary-column px-3 py-2.5 font-medium">Last activity</th><th scope="col" className="px-3 py-2.5 font-medium">Status</th><th scope="col" className="px-4 py-2.5 text-right font-medium"> </th></tr></thead>
               <tbody className="divide-y divide-border">
-                {filteredUsers.map(user => <tr key={user.id} className="user-directory-row transition-colors hover:bg-surface-raised/40">
+                {filteredUsers.map(user => <tr key={user.id} tabIndex={linked.id === user.id ? -1 : undefined} {...linked.target(user.id)} className="user-directory-row transition-colors hover:bg-surface-raised/40">
                   <td className="px-4 py-2.5"><div className="flex items-center gap-2.5"><span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-accent/10 text-xs font-semibold uppercase text-accent">{user.username.slice(0, 1)}</span><span className="font-medium text-text-primary truncate max-w-[200px]">{user.username}{user.id === me.id && <span className="ml-1.5 rounded-full bg-accent/10 px-1.5 py-0.5 text-[10px] font-medium text-accent">You</span>}</span></div></td>
                   <td className="px-3 py-2.5 text-xs capitalize text-text-secondary">{readable(user.role)}</td>
                   <td className="user-secondary-column px-3 py-2.5 text-xs text-text-secondary">{user.last_login_at ? <time dateTime={user.last_login_at} title={new Date(user.last_login_at).toLocaleString()}>{new Date(user.last_login_at).toLocaleDateString()}</time> : 'Never'}</td>

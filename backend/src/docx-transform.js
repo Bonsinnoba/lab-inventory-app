@@ -5,9 +5,20 @@ export async function transformDocx(mode, input) {
   if (mode === 'render') {
     if (!Buffer.isBuffer(input) || input.length > 16 * 1024 * 1024) throw new Error('Invalid DOCX preview input');
     const {default:mammoth}=await import('mammoth');
+    const alignments=['left','center','right'];
+    const paragraphTags=['p','h1','h2','h3','h4','h5','h6'];
     const result = await mammoth.convertToHtml({ buffer: input }, {
       externalFileAccess: false,
-      styleMap: ["p[style-name='Title'] => h1", "p[style-name='Heading 1'] => h2", "p[style-name='Heading 2'] => h3", "p[style-name='Heading 3'] => h4"],
+      includeEmbeddedStyleMap: false,
+      styleMap: ["p[style-name='Title'] => h1:fresh", "u => u", ...alignments.flatMap(alignment=>
+        paragraphTags.map(tag=>`p[style-name='LabOS ${tag} ${alignment}'] => ${tag}.labos-align-${alignment}:fresh`))],
+      transformDocument:mammoth.transforms.paragraph(paragraph=>{
+        if(!alignments.includes(paragraph.alignment)||paragraph.numbering)return paragraph;
+        const name=String(paragraph.styleName||'');
+        const heading=/^Heading ([1-6])$/i.exec(name);
+        const tag=heading?`h${heading[1]}`:/^Title$/i.test(name)?'h1':!name||/^Normal$/i.test(name)?'p':null;
+        return tag?{...paragraph,styleName:`LabOS ${tag} ${paragraph.alignment}`}:paragraph;
+      }),
     });
     const html = validateDocxHtml(result.value);
     if (Buffer.byteLength(html) > DOCX_INPUT_LIMIT) throw new Error('DOCX preview exceeds 4 MiB');

@@ -1,3 +1,4 @@
+import {readSessionPolicy,validateSessionPolicy,issueSession} from '../session-policy.js';
 import {requireAccountManagementAuthority} from '../account-management-authority.js';
 import {managementSnapshot,lockAdministrativeIntent,beginAdministrativeIntent,finishAdministrativeIntent} from '../administrative-intents.js';
 import {applyAccountProfile} from '../account-profile.js';
@@ -5,8 +6,6 @@ import {randomUUID} from 'node:crypto';
 import { Router } from 'express';
 import { pool } from '../db.js';
 import bcrypt from 'bcrypt';
-import jwt from 'jsonwebtoken';
-import { config } from '../config.js';
 import { authenticateToken, requireRole } from '../middleware/auth.js';
 import { writeAuditLog } from '../middleware/audit.js';
 import { loginRateLimit } from '../middleware/security.js';
@@ -16,7 +15,7 @@ import { requirePermissionReplacementAuthority } from '../permission-replacement
 const router = Router();
 const ROLES = ['admin', 'researcher', 'technician', 'viewer', 'member'];
 
-function issueToken(user) { return jwt.sign({ userId: user.id, credentialVersion: user.credential_version }, config.jwtSecret, { expiresIn: config.jwtExpiresIn }); }
+async function issueToken(user,client=pool) { const policy=await readSessionPolicy(client);return issueSession(user,[...await getUserPermissions(user.id,user.role,{client})],policy); }
 function deny(message, code = 'PERMISSION_DENIED', permission = null) {
   const error = { code, message };
   if (permission) error.permission = permission;
@@ -46,8 +45,8 @@ router.post('/register', async (req, res) => {
     const result = await client.query(`INSERT INTO users (username, password_hash, role) VALUES ($1, $2, 'admin') RETURNING id, username, role, is_active, created_at, credential_version`, [username.trim(), passwordHash]);
     const user = result.rows[0];
     await writeAuditLog({ req, actorUserId: user.id, action: 'CREATE', entityType: 'user', entityId: user.id, newValue: user, client, required: true });
-    await client.query('COMMIT'); const token = issueToken(user);
-    res.status(201).json({ user, token });
+    const session = await issueToken(user,client); await client.query('COMMIT');
+    res.status(201).json({ user, ...session });
   } catch (err) { try { await client.query('ROLLBACK'); } catch {} console.error(err); if (err.code === '23505') return res.status(409).json({ error: 'Username already exists' }); res.status(500).json({ error: 'Registration failed' }); } finally { client.release(); }
 });
 
@@ -62,9 +61,25 @@ router.post('/login', loginRateLimit(), async (req, res) => {
     if (!user.is_active) { await writeAuditLog({ req, action: 'LOGIN_FAILED', entityType: 'auth', entityId: user.id, metadata: { username: user.username, reason: 'account_disabled' } }); return res.status(403).json({ error: 'Account is disabled' }); }
     await pool.query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
     const safeUser = { id: user.id, username: user.username, role: user.role, display_name:user.display_name,email:user.email,created_at: user.created_at, is_active: user.is_active };
-    const token = issueToken(user); await writeAuditLog({ req, actorUserId: user.id, action: 'LOGIN', entityType: 'auth', entityId: user.id, metadata: { username: user.username } });
-    res.json({ user: safeUser, token });
+    const session = await issueToken(user); await writeAuditLog({ req, actorUserId: user.id, action: 'LOGIN', entityType: 'auth', entityId: user.id, metadata: { username: user.username } });
+    res.json({ user: safeUser, ...session });
   } catch (err) { console.error(err); res.status(500).json({ error: 'Login failed' }); }
+});
+
+router.get('/session-policy',authenticateToken,requireRole('admin'),async(req,res)=>{
+ try{res.setHeader('Cache-Control','no-store');res.json(await readSessionPolicy(pool));}catch{res.status(503).json({error:'Session policy is unavailable. Check server migrations.'});}
+});
+router.put('/session-policy',authenticateToken,requireRole('admin'),async(req,res)=>{
+ let value;try{value=validateSessionPolicy(req.body);}catch(error){return res.status(400).json({error:error.message});}
+ let client;try{client=await pool.connect();
+  await client.query('BEGIN');await client.query('SELECT pg_advisory_xact_lock($1)',[20261124]);
+  const actor=(await client.query('SELECT role,is_active,credential_version FROM users WHERE id=$1 FOR SHARE',[req.user.userId])).rows[0];
+  if(!actor?.is_active||actor.role!=='admin'||String(actor.credential_version)!==String(req.user.credentialVersion))throw Object.assign(Error('Current administrator authority is required'),{status:403});
+  const before=await readSessionPolicy(client);if(before.version!==value.version)throw Object.assign(Error('Policy changed. Reload and review before saving.'),{status:409});
+  const saved=(await client.query(`INSERT INTO lab_session_policy(singleton,version,online_seconds,privileged_offline_seconds,regular_offline_seconds) VALUES(true,$1,$2,$3,$4) ON CONFLICT(singleton) DO UPDATE SET version=EXCLUDED.version,online_seconds=EXCLUDED.online_seconds,privileged_offline_seconds=EXCLUDED.privileged_offline_seconds,regular_offline_seconds=EXCLUDED.regular_offline_seconds,updated_at=now() RETURNING version,online_seconds,privileged_offline_seconds,regular_offline_seconds`,[before.version+1,value.online_seconds,value.privileged_offline_seconds,value.regular_offline_seconds])).rows[0];
+  await writeAuditLog({req,action:'UPDATE',entityType:'session_policy',oldValue:before,newValue:saved,client,required:true});
+  await client.query('COMMIT');res.json(saved);
+ }catch(error){if(client)try{await client.query('ROLLBACK');}catch{}res.status(error.status||503).json({error:error.status?error.message:'Failed to save session policy'});}finally{client?.release();}
 });
 
 router.get('/me', authenticateToken, async (req, res) => {

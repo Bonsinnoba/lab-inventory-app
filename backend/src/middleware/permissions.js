@@ -90,7 +90,7 @@ export { ROLE_BASELINES };
 // Explicit safe fields for expense transaction reads and mutation echoes.
 export function transactionResponseProjection(transaction, permissions) {
   if (canReadSensitiveFinance(permissions)) return {...transaction};
-  const fields = ['id','type','direction','amount','date','vendor','notes','item_id','project_id','logged_by','created_at','updated_at'];
+  const fields = ['id','type','direction','amount','date','vendor','supplier_id','notes','item_id','project_id','logged_by','created_at','updated_at'];
   return Object.fromEntries(fields.filter(field => Object.hasOwn(transaction,field)).map(field => [field,transaction[field]]));
 }
 

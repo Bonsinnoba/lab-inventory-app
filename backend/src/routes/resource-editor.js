@@ -7,14 +7,16 @@ import { convertDocx, renderDocx } from '../docx-converter.js';
 import { readDocxFile } from '../docx-file.js';
 import { pool } from '../db.js';
 import { writeAuditLog } from '../middleware/audit.js';
-import { requireResourceEditor } from '../middleware/resource-access.js';
+import { requireResourceEditor, requireResourceRead } from '../middleware/resource-access.js';
 import { config } from '../config.js';
-import { inferFileType, resolveStoragePath } from '../storage.js';
+import { resolveStoragePath } from '../storage.js';
 import resourceUploadsRouter from './resource-uploads.js';
+import {assertEditRevision,commitDocumentVersion,validateContentEdit,validateDocumentHeader} from '../resource-content-edit.js';
+import {requireLockedResourceEditor} from '../resource-scope-lock.js';
+import {authorizeResourceMutation} from '../resource-sync-actor.js';
 
 const router = Router();
-// This mount is guarded by resources.edit, not resources.create. Staging remains
-// private to the authenticated user; publication rechecks the source authority.
+// Staging is private to the authenticated user. Publication rechecks edit access.
 router.use(resourceUploadsRouter);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 } });
 
@@ -100,14 +102,19 @@ router.put('/:id/content', async (req, res) => {
 
 router.get('/:id/docx', async (req, res) => {
   try {
-    const found = await getEditableResource(req.params.id, req.user);
-    if (!found.resource) return res.status(found.status).json({ error: found.error });
-    if (!isDocxResource(found.resource)) return res.status(400).json({ error: 'Only DOCX resources are supported' });
-    const buffer = await readDocxFile(resolveStoragePath(found.resource.storage_path));
+    const read = await requireResourceRead(req.params.id, req.user);
+    if (!read.ok) return res.status(read.status).json({ error: read.error });
+    const resource = (await pool.query('SELECT kind,name,original_filename,updated_at,storage_path FROM resources WHERE id=$1',[req.params.id])).rows[0];
+    if (!resource) return res.status(404).json({ error:'Resource not found' });
+    if (resource.kind!=='file'||extension(resource)!=='.docx') return res.status(400).json({ error: 'Only DOCX resources are supported' });
+    if (req.query.revision) assertEditRevision(resource.updated_at,req.query.revision);
+    const buffer = await readDocxFile(resolveStoragePath(resource.storage_path));
     const result = await renderDocx(buffer);
     // Conversion can take time; do not disclose a result after known revocation.
-    const access = await requireResourceEditor(req.params.id, req.user);
+    const access = await requireResourceRead(req.params.id, req.user);
     if (!access.ok) return res.status(access.status).json({ error: access.error });
+    const current=await pool.query('SELECT updated_at FROM resources WHERE id=$1',[req.params.id]);
+    assertEditRevision(current.rows[0]?.updated_at,resource.updated_at);
     res.json(result);
   } catch (err) { console.error(err); res.status(err.status || 500).json({ error: err.message || 'Failed to render DOCX resource' }); }
 });
@@ -146,22 +153,51 @@ router.post('/:id/pdf-copy', async (req, res) => {
   } catch (err) { console.error(err); res.status(500).json({ error: err.message || 'Failed to create editable PDF copy' }); }
 });
 
-// Compatibility endpoint. The Resources UI should use pdf-copy so originals stay immutable.
-router.put('/:id/file', upload.single('file'), async (req, res) => {
+async function saveBinaryEdit(req,res,format,buildBytes){
+  let client,target,commitAttempted=false;
   try {
     const found = await getEditableResource(req.params.id, req.user);
     if (!found.resource) return res.status(found.status).json({ error: found.error });
     const resource = found.resource;
-    if (!isPdfResource(resource)) return res.status(400).json({ error: 'Only PDF resources can be replaced here' });
-    if (!req.file) return res.status(400).json({ error: 'A PDF file is required' });
-    const isPdf = req.file.mimetype === 'application/pdf' || path.extname(req.file.originalname).toLowerCase() === '.pdf';
-    if (!isPdf) return res.status(400).json({ error: 'The replacement file must be a PDF' });
-    await fs.writeFile(resolveStoragePath(resource.storage_path), req.file.buffer);
-    const fileType = inferFileType(req.file.mimetype, req.file.originalname);
-    const result = await pool.query('UPDATE resources SET original_filename = $1, mime_type = $2, size_bytes = $3, file_type = $4, updated_at = CURRENT_TIMESTAMP WHERE id = $5 RETURNING *', [req.file.originalname, req.file.mimetype, req.file.size, fileType, resource.id]);
-    await writeAuditLog({ req, action: 'UPDATE', entityType: 'resource', entityId: resource.id, oldValue: { original_filename: resource.original_filename, size_bytes: resource.size_bytes }, newValue: { original_filename: req.file.originalname, size_bytes: req.file.size, pdf_replaced: true } });
-    res.json(result.rows[0]);
-  } catch (err) { console.error(err); res.status(500).json({ error: err.message || 'Failed to replace PDF resource' }); }
-});
+    const edit={protocol:1,format,expected_updated_at:req.body?.expected_revision};
+    if(typeof edit.expected_updated_at!=='string'||!Number.isFinite(Date.parse(edit.expected_updated_at))) {
+      return res.status(400).json({error:'Reopen the document to verify its revision'});
+    }
+    if(!(format==='pdf'?isPdfResource(resource):isDocxResource(resource))) {
+      return res.status(400).json({error:'The file format does not match this editor'});
+    }
+    assertEditRevision(resource.updated_at,edit.expected_updated_at);
+    const bytes=await buildBytes();
+    if(!Buffer.isBuffer(bytes))return res.status(400).json({error:'A PDF file is required'});
+    const record={id:resource.id,kind:'file',size_bytes:bytes.length};
+    validateContentEdit(resource,record,edit);
+    validateDocumentHeader(format,bytes);
+    client=await pool.connect();
+    await client.query('BEGIN');
+    const user=await authorizeResourceMutation(client,{operation:'edit_content'},req.user);
+    await requireLockedResourceEditor(client,resource.id,user);
+    const current=(await client.query('SELECT * FROM resources WHERE id=$1',[resource.id])).rows[0];
+    assertEditRevision(current?.updated_at,edit.expected_updated_at);
+    validateContentEdit(current,record,edit);
+    const storagePath=`${resource.id}/edit-${randomUUID()}`;
+    const filename=resolveStoragePath(storagePath);
+    await fs.mkdir(path.dirname(filename),{recursive:true});
+    const file=await fs.open(filename,'wx');
+    target=filename;
+    try{await file.writeFile(bytes);await file.sync();}finally{await file.close();}
+    const updated=await commitDocumentVersion(client,resource.id,storagePath,bytes.length);
+    await writeAuditLog({req,actorUserId:user.userId,client,required:true,action:'UPDATE',entityType:'resource',entityId:resource.id,
+      oldValue:{size_bytes:current.size_bytes},newValue:{size_bytes:bytes.length},metadata:{content_edited:true,format}});
+    commitAttempted=true;
+    await client.query('COMMIT');
+    res.json(updated);
+  }catch(error){
+    await client?.query('ROLLBACK').catch(()=>{});
+    if(target&&!commitAttempted)await fs.unlink(target).catch(()=>{});
+    res.status(commitAttempted?503:error.status||500).json({error:commitAttempted?'Save confirmation was lost. Refresh and check the file before saving again.':error.message||'Failed to save document'});
+  }finally{client?.release();}
+}
+router.put('/:id/file', upload.single('file'), (req,res)=>saveBinaryEdit(req,res,'pdf',()=>req.file?.buffer));
+router.put('/:id/docx', (req,res)=>saveBinaryEdit(req,res,'docx',()=>convertDocx(req.body?.html)));
 
 export default router;

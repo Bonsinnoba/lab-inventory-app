@@ -1,8 +1,16 @@
 # LabOS architecture and operations
 
-Updated: 2026-11-20. Progress lives only in [PLAN](PLAN.md); evidence in [WORK_LOG](WORK_LOG.md). This file records current contracts, operations and website content, not a competing task list.
+Updated: 2026-11-25. Progress lives only in [PLAN](PLAN.md); evidence in [WORK_LOG](WORK_LOG.md). This file records current contracts, operations and website content, not a competing task list.
 
-Current installer: `desktop/src-tauri/target/release/bundle/nsis/LabOS V2_2.3.21_x64-setup.exe`, 34,256,196 bytes, SHA-256 `c360f164ee45006f15468a2adcf9cb41e6144b41117569846e93fe25020bc738`. The earlier 2.3.20 delivery below is historical.
+Latest completed installer is `desktop/src-tauri/target/release/bundle/nsis/LabOS V2_2.3.22_x64-setup.exe` (34,326,054 bytes, SHA-256 `2ddca5662166a1196aeda52acb0978d86259ef25703bd06f12bb81a564ff131a`). The personal app was updated directly to 2.3.23.
+
+## Daily-use repairs (personal 2.3.22)
+
+The next authorized desktop/API update includes automatic bottom-scroll batches in Resources and music, visible loading/fallback controls, new-note caret/focus correction and playlist selection dismissal after storage confirmation. Inventory pictures remain managed resource files for permissions/sync and item references, but do not appear in the default general library; choose Inventory attached to see them. No photo/file cleanup or deletion is implied.
+
+Bulk purchase Project, Invoice Number and Purchase Reference values are optional. Leave Project blank (or no project) for general lab stock. Existing project names/IDs must resolve uniquely. Blank references group rows sharing date, supplier, invoice, project and currency; explicit references must share those fields. Quantity is positive with up to three decimals; cost and total line tax are nonnegative with two decimals. Unit Cost/Tax default to zero and Currency defaults to USD: enter the intended currency explicitly. A row's total is quantity × unit cost + tax. Format long/zero-prefixed references as Excel Text before entering them. Inventory export is a stock snapshot, not a purchase workbook; importing purchases receives stock and creates expenses, and must be reviewed before confirmation. No automatic project issue, currency conversion or historical purchase inference is added.
+
+Desktop finance creates allocate record identities before the existing local transaction/outbox. If a funding source saves but its income transaction fails, retry uses that source. Optional budget selection is preserved. The batch is installed in 2.3.22. Live income posting and native operation with a stopped server still need acceptance.
 
 ## Assistant context controls (personal 2.3.21, November 20)
 
@@ -11,6 +19,8 @@ Open context from the composer chip. The selector stays above that composer insi
 History opens below the header without a full-screen backdrop. Selector, composer and suggestions use appearance tokens, muted borders and a soft visible focus halo, including pure black/white. Short panels scroll the selector body to retain its footer. These changes are installed in personal 2.3.21. Isolated browser checks passed; full native/outage/performance acceptance remains separate.
 
 ## AI providers: cloud now, server-local infrastructure later (personal 2.3.21)
+
+**Server hotfix verified November 24:** the AI settings save/test audit failure is corrected in the running personal API; desktop remains 2.3.21. The service audit writer accepts an explicit actor without an HTTP request while retaining required transactional auditing. No reinstall or migration is needed. After an earlier unavailable error, retry Save AI settings with the profile disabled, then Test saved connection and finally enable/save. The owner's key/provider has not been exercised by this verification. Docker and the existing personal database/API must be running.
 
 Personal 2.3.21 and its coordinated API are installed. The additive 20261120_ai_provider_settings migration is applied; existing PostgreSQL/storage are preserved and credentials use the separate labos_personal_v2_ai_secrets_20261120 volume at /app/private. No real cloud key has been configured/tested and no local inference engine/model is installed.
 
@@ -146,6 +156,8 @@ Server cleanup considers only filenames belonging to a known download attempt wh
 
 DOCX native execution uses the verified bundled engines with a startup handshake: at most 45 seconds to load the selected engine, followed by at most 20 seconds for conversion. Readiness can reset the deadline once; memory/output/input limits, isolation, process termination and no-server fallback remain. This addresses cold engine loading consuming the old conversion budget without allowing unbounded work or automatic duplicate retries.
 
+**Document editing in the next coordinated build.** Use **Resources → New document** to start a Word document or a blank PDF. The shared viewer opens the bottom editing island from **Edit** when the current account has edit access. Word supports rich text, headings, alignment, tables, embedded images and links. PDF supports text and highlight overlays, rotation, page insertion, removal and reordering. The PDF editor supports files up to 32 MiB and 1,000 pages. Word import and export use DOCX and can simplify advanced Word layouts. A save keeps the existing resource ID and attachments and publishes a new file version. The server rejects a stale revision. The Windows editor uses the verified local file and queues the saved revision for sync.
+
 ## Approved domain decisions
 
 | Concern | Contract |
@@ -164,7 +176,7 @@ DOCX native execution uses the verified bundled engines with a startup handshake
 
 | Environment | Endpoint / identity | Boundary |
 |---|---|---|
-| Daily personal V2 2.3.21 | `http://localhost:4010/api`; `com.labos.personal.v2` | Installed/reopened November 20. Registry/executable match the candidate; closed comparison preserved 874 roaming / 1216 WebView entries and selected critical hashes. Existing personal PostgreSQL/storage preserved, AI settings additive migration deployed. Cloud key/local model not configured; native, outage and sustained client/server acceptance remain open. |
+| Daily personal V2 2.3.23 | `http://localhost:4010/api`, `com.labos.personal.v2` | Updated and reopened November 25. The desktop profiles, database and API volumes were preserved. Windows installer registration remains 2.3.22. |
 | Historical V1 2.2.5 | `com.lab-inventory.app.v1`; original port 4010 | Retired November 17 by owner decision. Old API/database containers, API images and V1 volumes removed. Not a runnable rollback. File-backup deletion remains blocked. |
 | Historical V2 acceptance (November 6) | `http://127.0.0.1:4000/api`; DB `labos_phase2_acceptance_20261106`; encrypted acceptance profile `com.labos.phase2.encryptionacceptance` | Namespaced test fixtures; separate from ordinary Preview and V1. |
 | Standard Preview build | Wrapper pins frontend/native/CSP; isolated Preview identity | Never install over V1 or reuse its database for tests. |
@@ -226,6 +238,8 @@ From `desktop`, `npm run dev` serves the web frontend and `npm run dev:tauri` st
 
 `npm run tauri:build:preview` invokes [build-preview.mjs](../desktop/scripts/build-preview.mjs), pins API origins and selects working encryption. Supply another approved endpoint consistently through `LABOS_NATIVE_API_BASE` and optionally identical `VITE_API_BASE_URL`; no credentials/query/fragment. Windows builds require Rust/MSVC/Tauri prerequisites. Vendored OpenSSL needs complete native Perl, not Git's trimmed Perl. Managed build tools or a verified static OpenSSL build (`OPENSSL_DIR`, `OPENSSL_STATIC=1`, `OPENSSL_NO_VENDOR=1`) are build-only dependencies. Preserve the isolated DOCX converter/runtime in packaged builds.
 
+The [remote pilot runbook](../deploy/REMOTE-PILOT.md) describes local rehearsal, the future `api.myrndlab.com` tunnel and the separate encrypted Windows pilot build. The public distribution site has its own hostname and hosting workflow.
+
 ## Safe update, backup and restore
 
 1. Select exact installed stable source and allowlisted backports; build/test first. Record source/artifact identity separately for V1 and V2.
@@ -252,6 +266,8 @@ Website sections: downloads/version/platform/checksums and release notes; workfl
 5. Install the matching desktop configured for the exact API origin. Verify initial authorized sync and local file copies before relying on offline use. A web preview is not native acceptance.
 6. Establish matching server database/storage and desktop/recovery backups, then test isolated restore. Optional provider/media tools and supported sources are configured dependencies, not universal guarantees.
 
+An administrator can name the workspace in **Settings → Laboratory** after the matching server has applied `20261126_lab_identity.sql`. The name is shared by signed-in clients and may be displayed from the last successful read during an offline session. The connection address and account permissions are independent of the display name. New and existing labs default to **LabOS**.
+
 **Boundary copy:** authorized retained data can remain usable offline. First-time authentication, unknown revocation, external downloads, AI and transcription retain their connectivity/lease/provider constraints. Cached reports disclose freshness/completeness. Unsupported presentations may open externally in V1. Server completion does not prove a current PC file; encryption source implementation is not final V2 certification.
 
 Publish tested release-specific installer/server links and checksums when available. Do not invent download URLs, licensing terms, platform support or security/recovery guarantees.
@@ -275,3 +291,14 @@ In Settings → Appearance, select Tinted theme, Pure white / black, or Custom b
 The shared Resource Viewer uses the same variables for its shell, panes, file headers, picker and navigation. Original document/media colors are preserved. Embedded third-party playback has its own provider appearance. Developer fixture: loopback port 15318, `/test-fixtures/appearance/index.html`; synthetic resource only, with controls to change the actual viewer live. It is not a production HTML entry.
 
 Music presentation: the library's Player tab returns to Now Playing; folder/song views expose imports, while queue/playlist views prioritize their contents. The header + creates a queue/playlist. Row … opens extra song actions; queue … contains rename/clear/delete. Embedded title/artist/album tags are cached when the selected song is inspected, with original filename/path retained. Queue grips support dragging and adjacent up/down controls provide a keyboard alternative. Import review/summary stays inside the scrollable library, and the selection toolbar stays visible while scrolling. These source changes still require a coordinated installed update.
+
+
+## Reading, viewer and future-login policy (2026-11-24, source only)
+
+Settings → Reading & viewer stores device presentation preferences in `labos.reader-preferences.v1`: speech rate (0.6–1.6), system voice, initial viewer headers/frame/fit, code wrapping and routine notifications. Missing/unavailable voices use system default. Defaults apply on next viewer/reading; existing per-pane controls remain available. These preferences contain no credentials or authorization and cannot extend access. Errors and destructive/discard protections are never suppressed by the routine-notification option.
+
+Settings → Sessions is administrator-only and online-only. `GET/PUT /api/auth/session-policy` reads/updates the singleton policy; writes require the current integer version, recheck current administrator authority in the transaction, serialize concurrent writers and commit a required audit record. Stale updates return 409; failures retain the previous policy. Apply additive `backend/src/migrations/20261124_session_policy.sql` with the normal migration runner before starting the matching API. Empty policy storage inherits `JWT_EXPIRES_IN` and prior native offline defaults. Saved policy supports online lifetime 1–720 hours, privileged offline 1–24 hours and regular offline 1–168 hours. Offline lifetime is additionally capped by online expiry. Changes affect future password logins only; current sessions retain expiry and existing disable/password/permission revocation checks remain authoritative.
+
+Login responses now include optional `offline_lease_seconds`; matching native code clamps it to the role/effective-permission hard cap before persisting the lease. Omission preserves legacy-server compatibility. Permission refresh, cached login and reopening never extend a shortened lease. Deploy API/migration/native desktop together; a desktop-only update cannot supply this server capability. Personal 2.3.22 and its API include this capability.
+
+Viewer keys: click/focus a pane to target it. Plain Left/Right changes PDF pages (bounded), folder siblings for non-PDF members, or resources in a standalone image collection. Shift+Left/Right changes outer resources using folder origin. Inputs retain editing keys; focused audio/video retains plain media shortcuts. Picking a resource in one pane does not block the other. Assistant response formatting/copy and speech normalization do not rewrite saved content; document rendering does not automatically load untrusted assistant image/video URLs.

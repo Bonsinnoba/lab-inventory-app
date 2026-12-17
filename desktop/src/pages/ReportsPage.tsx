@@ -6,6 +6,7 @@ import { getReportsOverview, type ReportCount } from '../api/reports';
 import { buildReportsCsv } from '../api/reports-export';
 import type { ReadState } from '../api/read-availability';
 import ReadAvailabilityNotice from '../components/ReadAvailabilityNotice';
+import FinanceBreakdownReports from '../components/FinanceBreakdownReports';
 
 function Chart({title,description,data,state='available'}:{title:string;description:string;data:ReportCount[];state?:ReadState}) {
   const colors=['#6688FF','#42C7A5','#F2B84B','#E879A9','#A78BFA','#F47D5D'];
@@ -45,13 +46,13 @@ export default function ReportsPage() {
     link.click();setTimeout(()=>URL.revokeObjectURL(url),0);
   };
   return <div className="p-4 md:p-6 max-w-[1400px] mx-auto space-y-6">
-    <header className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
-      <div><div className="page-kicker">REPORTING & ANALYTICS</div><h1 className="text-page-title font-ui font-semibold mt-1">Reports & Analytics</h1>
+    <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <div className="min-w-0 flex-1 basis-64"><h1 className="page-title font-ui">Reports & Analytics</h1>
         <p className="text-xs text-text-secondary mt-2">Generated {new Date(data.generated_at).toLocaleString()} · {data.availability?'Local authorized data; may include pending changes':'Server report'}</p></div>
-      <div className="flex flex-wrap gap-2">
-        <button onClick={()=>manualRefresh.refresh(()=>reports.refetch())} disabled={manualRefresh.refreshing} aria-label="Refresh reports" className="inline-flex items-center gap-2 px-3 py-2 bg-surface border border-border rounded-sm text-sm disabled:opacity-50"><RefreshCw size={15} className={manualRefresh.refreshing?'animate-spin':''}/>Refresh</button>
-        <button onClick={()=>window.print()} className="inline-flex items-center gap-2 px-3 py-2 bg-surface border border-border rounded-sm text-sm"><Printer size={15}/>Print</button>
-        <button onClick={exportCsv} className="inline-flex items-center gap-2 px-3 py-2 bg-accent text-bg rounded-sm text-sm"><Download size={15}/>Export CSV</button>
+      <div className="flex max-w-full flex-wrap gap-1">
+        <button type="button" onClick={()=>manualRefresh.refresh(()=>reports.refetch())} disabled={manualRefresh.refreshing} aria-label="Refresh reports" className="ui-button ui-button-sm disabled:opacity-50"><RefreshCw size={13} aria-hidden="true" className={manualRefresh.refreshing?'animate-spin':''}/>Refresh</button>
+        <button type="button" onClick={()=>window.print()} className="ui-button ui-button-sm"><Printer size={13} aria-hidden="true"/>Print</button>
+        <button type="button" onClick={exportCsv} className="ui-button ui-button-sm ui-button-primary"><Download size={13} aria-hidden="true"/>Export CSV</button>
       </div>
     </header>
     <ReadAvailabilityNotice availability={data.availability}/>
@@ -59,6 +60,7 @@ export default function ReportsPage() {
       <div className="text-xs text-text-secondary">{label}</div><div className="text-2xl font-mono mt-1">{state(key)==='available'?data[key].reduce((n,row)=>n+row.count,0):'—'}</div>
       {state(key)!=='available'&&<div className="text-xs text-status-warning mt-1">{state(key)==='partial'?'Incomplete total':'Unavailable'}</div>}
     </div>)}</div>
+    <FinanceBreakdownReports />
     <div className="grid lg:grid-cols-2 gap-5">
       <Chart title="Projects by status" description="Projects visible in this view." data={data.projects} state={state('projects')}/>
       <Chart title="Tasks by status" description="Open and completed work." data={data.tasks} state={state('tasks')}/>

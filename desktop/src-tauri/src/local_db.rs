@@ -718,3 +718,34 @@ mod tests {
         assert_eq!(legacy, "[\"legacy\"]");
     }
 }
+/// Compare snapshots that have passed through JSON.stringify in the WebView.
+pub(crate) fn same_renderer_rows(current: &[serde_json::Value], reviewed: &[serde_json::Value]) -> bool {
+    current.len() == reviewed.len()
+        && current.iter().zip(reviewed).all(|(a, b)| same_renderer_value(a, b))
+}
+
+pub(crate) fn same_renderer_value(current: &serde_json::Value, reviewed: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    if current == reviewed {
+        return true;
+    }
+    match (current, reviewed) {
+        (Value::Array(a), Value::Array(b)) => same_renderer_rows(a, b),
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter().all(|(key, value)| {
+                    b.get(key).is_some_and(|other| same_renderer_value(value, other))
+                })
+        }
+        (Value::Number(a), Value::Number(b)) => {
+            let (float, integer) = if a.is_f64() { (a, b) } else { (b, a) };
+            const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
+            float.is_f64()
+                && integer.as_i64().is_some_and(|integer| {
+                    (-MAX_SAFE_INTEGER..=MAX_SAFE_INTEGER).contains(&integer)
+                        && float.as_f64() == Some(integer as f64)
+                })
+        }
+        _ => false,
+    }
+}

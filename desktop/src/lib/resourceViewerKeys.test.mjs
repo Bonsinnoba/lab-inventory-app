@@ -12,8 +12,8 @@ test('plain arrows navigate loaded PDF pages rather than resources',()=>{
 test('Shift arrows navigate resources even when a PDF is open',()=>{
  for(const pages of [0,1,717])for(const key of ['ArrowLeft','ArrowRight'])assert.equal(arrow(event(key,{shiftKey:true}),pages).scope,'resource');
 });
-test('plain arrows on images or unloaded PDFs do not switch resources',()=>{
- assert.equal(arrow(event('ArrowRight'),0),null);assert.equal(arrow(event('ArrowLeft'),0),null);
+test('plain image arrows navigate collection but unloaded PDF arrows remain owned by PDF',()=>{
+ assert.equal(arrow(event('ArrowRight'),0).scope,'resource');assert.equal(arrow(event('ArrowLeft'),0,false,true),null);
 });
 test('other modifier combinations and handled events remain with their owner',()=>{
  for(const modifier of ['ctrlKey','altKey','metaKey','defaultPrevented'])for(const shiftKey of [false,true])assert.equal(arrow(event('ArrowRight',{[modifier]:true,shiftKey}),50),null);

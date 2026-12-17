@@ -7,8 +7,10 @@ import assert from 'node:assert/strict';
 const id='20000000-0000-4000-8000-000000000001';
 const source=readFileSync(new URL('./excel.ts',import.meta.url),'utf8');
 function load(){
- const exports={};let requests=0;
+ const exports={},skuModule={};let requests=0;
+ vm.runInNewContext(ts.transpileModule(readFileSync(new URL('./item-sku.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText,{exports:skuModule,crypto:{randomUUID}});
  vm.runInNewContext(ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports,crypto:{randomUUID},require:p=>{
+   if(p==='./item-sku')return skuModule;
    if(p==='./http'||p==='./inventory-http')return new Proxy({},{get:()=>async()=>{requests++;throw Error('unexpected HTTP')}});
    if(p==='./auth')return{captureAccountSession:()=>({accountId:'a'}),isAccountSessionCurrent:()=>true};
    if(p==='./local-inventory')return{getLocalInventorySnapshot:async()=>null};
@@ -27,6 +29,16 @@ test('inventory workbook UUID normalization catches compact/canonical duplicates
  const headerBlock=source.split('const INVENTORY_HEADERS = [')[1].split('] as const')[0];const names=Array.from(headerBlock.matchAll(/'([^']+)'/g),m=>m[1]);
  const row=record=>names.map(h=>record[h]??'');const one=row({'LabOS ID':id,Name:'one',Type:'tool'}),two=row({'LabOS ID':id.replaceAll('-',''),Name:'two',Type:'tool'});
  const result=api.validateLocalInventoryRows([names,one,two],'test.xlsx',[{id,sync_version:1}]);assert.equal(result.error_rows,1);assert.match(result.errors[0].errors.join(),/Duplicate/);
+});
+test('inventory plans assign missing SKUs to new items and preserve existing labels on blank updates',()=>{
+ const {api}=load();
+ const plan=api.prepareInventoryImport(
+   [{name:'Bluetooth earphone',type:'tool',sku:null},{name:'Cable',type:'tool',sku:'CABLE-1'},{id,name:'Renamed',type:'tool',sku:null}],
+   [{id,sync_version:7,sku:'OLD-1'}],'a',
+ );
+ assert.match(plan.rows[0].record.sku,/^LAB-BLEA-T-[A-F0-9]{6}$/);
+ assert.equal(plan.rows[1].record.sku,'CABLE-1');
+ assert.equal(plan.rows[2].record.sku,'OLD-1');
 });
 test('missing desktop snapshot and unreviewed import cannot reach server writes',async()=>{
  const c=load();await assert.rejects(c.api.previewInventoryExcel({name:'test.xlsx'}),/Local inventory/);await assert.rejects(c.api.importInventoryExcel({name:'test.xlsx'}),/Review/);assert.equal(c.requests(),0);

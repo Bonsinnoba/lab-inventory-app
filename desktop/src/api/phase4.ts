@@ -10,11 +10,11 @@ export interface StorageContainer { id: string; sync_version:number; name: strin
 export interface PageMeta { page: number; page_size: number; total: number; total_pages: number; }
 export interface Intelligence { availability?:ReadAvailability; inventory: { total_items: number|null; low_stock: number|null; depleted: number|null }; maintenance: { due: number|null }; storage: { total: number|null; labeled: number|null; contained: number|null }; signals: { level: string; message: string }[]; }
 async function json<T>(path: string, options?: RequestInit): Promise<T> { const response = await apiFetch(path, options); const body = await response.json().catch(() => ({})); if (!response.ok) throw new Error(body?.error?.message || body?.error || 'Phase 4 request failed'); return body; }
-export const getPhase4Items = async (page=1,pageSize=6,search='') => {
-  if(!localBackend.isAvailable())return json<{items:Phase4Item[]}&PageMeta>(`/phase4/items?page=${page}&page_size=${pageSize}&search=${encodeURIComponent(search)}`);
+export const getPhase4Items = async (_page=1,_pageSize=6,search='') => {
+  if(!localBackend.isAvailable())return json<{items:Phase4Item[]}&PageMeta>(`/phase4/items?search=${encodeURIComponent(search)}`);
   const [items,containers]=await Promise.all([getItems(),listCatalog<StorageContainer>('storage_container')]);
   const rows=items.map(item=>{const c=containers.find(c=>c.id===item.storage_container_id);return {...item,storage_container_name:c?.name,storage_container_location:c?.storage_location};}).filter(i=>[i.name,i.sku,i.storage_location,i.storage_container_name,i.storage_container_location].some(v=>v?.toLowerCase().includes(search.toLowerCase()))).sort((a,b)=>a.name.localeCompare(b.name));
-  return {items:rows.slice((page-1)*pageSize,page*pageSize),page,page_size:pageSize,total:rows.length,total_pages:Math.max(1,Math.ceil(rows.length/pageSize))};
+  return {items:rows,page:1,page_size:rows.length,total:rows.length,total_pages:1};
 };
 export const getStorageContainers = async (page=1,pageSize=6) => {const rows=await listCatalog<StorageContainer>('storage_container');page=Math.max(1,Math.floor(page));pageSize=Math.max(1,Math.min(100,Math.floor(pageSize)));return {containers:rows.sort((a,b)=>a.name.localeCompare(b.name)).slice((page-1)*pageSize,page*pageSize),page,page_size:pageSize,total:rows.length,total_pages:Math.max(1,Math.ceil(rows.length/pageSize))};};
 export const createStorageContainer=(container:Partial<StorageContainer>)=>mutateCatalog<StorageContainer>('storage_container','create',container);

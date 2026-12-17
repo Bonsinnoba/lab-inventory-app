@@ -4,6 +4,7 @@ import type { Resource } from '../api/resources';
 import { captureAccountSession, isAccountSessionCurrent } from '../api/auth';
 import { originalResourceSource, resourceCopyMessage } from '../lib/originalResourceSource';
 import { isTauriRuntime } from '../lib/runtime';
+import { isDownloadedAudio } from '../lib/download-media';
 import FocusedResourceMedia from './FocusedResourceMedia';
 import MediaAspectFrame from './MediaAspectFrame';
 import focus from '../lib/audioFocus';
@@ -58,7 +59,7 @@ export default function OriginalResourcePreview({ resource, localUrl, poster, as
     } catch { if (isAccountSessionCurrent(session)) setError('Could not open the original site. Try again.'); }
   };
   if (!current) return <div role="status" className="p-6 text-sm text-text-secondary">Sign in again to view this resource.</div>;
-  if (localUrl && !active) return <div className="flex h-full items-center justify-center p-4"><FocusedResourceMedia kind="video" src={localUrl} poster={poster} aspect={aspect}/></div>;
+  if (localUrl && !active) return <div className="flex h-full items-center justify-center p-4"><FocusedResourceMedia kind={isDownloadedAudio(resource) ? 'audio' : 'video'} src={localUrl} poster={poster} aspect={aspect}/></div>;
   return <div className="flex h-full min-h-0 flex-col bg-bg text-sm text-text-primary">
     <div className="flex flex-wrap items-center gap-3 border-b border-border p-3">
       <span role="status" className="flex-1">{localUrl ? 'A verified local copy is now ready.' : resourceCopyMessage(resource)}</span>

@@ -7,6 +7,7 @@ import {createServerPerformanceProbe} from './performance-probe.js';
 import cors from 'cors';
 import {isAllowedOrigin} from './cors-policy.js';
 import dotenv from 'dotenv';
+import labIdentityRouter from './routes/lab-identity.js';
 import fs from 'node:fs/promises';
 import { requestId, securityHeaders, apiRateLimit, requestTimeout } from './middleware/security.js';
 import { errorHandler, notFoundHandler } from './middleware/error-handler.js';
@@ -36,6 +37,7 @@ app.disable('x-powered-by'); app.use(requestId); app.use(securityHeaders); app.u
 app.use(cors({origin(origin,callback){if(isAllowedOrigin(origin,config.allowedOrigins))return callback(null,true);return callback(new Error('Origin not allowed by CORS'));},maxAge:86400})); app.use(express.json({limit:`${config.maxJsonMb}mb`})); app.use('/api',apiRateLimit());
 app.get('/api/health',async(req,res)=>{let database='ok',storage='ok';try{await pool.query('SELECT 1');}catch{database='error'}try{await fs.access(config.storageDir||'./storage');}catch{storage='error'}const healthy=database==='ok'&&storage==='ok';res.setHeader('Cache-Control','no-store');res.status(healthy?200:503).json({status:healthy?'ok':'degraded',version:config.apiVersion,services:{api:'ok',database,storage},timestamp:new Date().toISOString()});});
 app.get('/api/meta',authenticateToken,(req,res)=>res.json({name:'LabOS API',version:config.apiVersion,environment:config.nodeEnv,server_time:new Date().toISOString()})); app.use('/api/auth',authRouter); app.use('/api',authenticateToken);
+app.use('/api/lab-identity',labIdentityRouter);
 app.use('/api/sync',authenticateToken,syncRouter);
 app.use('/api/items',authenticateToken,(req,res,next)=>{if(['GET','HEAD','OPTIONS'].includes(req.method))return hasPermission('inventory.view')(req,res,next);if(/^\/[^/]+\/maintenance(?:\/|$)/.test(req.path))return hasPermission('inventory.edit')(req,res,next);if(req.method==='POST'&&req.path==='/bulk-status')return hasPermission('inventory.edit')(req,res,next);if(req.method==='POST'&&req.path==='/bulk-delete')return hasPermission('inventory.delete')(req,res,next);if(req.method==='POST'&&/^\/[^/]+\/movements$/.test(req.path))return hasPermission('inventory.adjust_stock')(req,res,next);if(req.method==='POST')return hasPermission('inventory.create')(req,res,next);if(['PUT','PATCH'].includes(req.method))return hasPermission('inventory.edit')(req,res,next);if(req.method==='DELETE')return hasPermission('inventory.delete')(req,res,next);return next();},itemsRouter);
 app.use('/api/context',authenticateToken,contextRouter); app.use('/api/transactions',authenticateToken,transactionsRouter); app.use('/api/projects',authenticateToken,projectWorkspaceBoundary,projectWorkspaceRouter); app.use('/api/projects',authenticateToken,projectBlocksRouter); app.use('/api/projects',authenticateToken,projectConnectorsRouter); app.use('/api/projects',authenticateToken,projectsRouter);

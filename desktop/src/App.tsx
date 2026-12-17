@@ -31,6 +31,7 @@ const CollaborationPage = lazy(() => import("./pages/CollaborationPage"));
 const AssistantPage = lazy(() => import("./pages/AssistantPage"));
 const UsersPage = lazy(() => import("./pages/UsersPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const SupportPage = lazy(() => import("./pages/SupportPage"));
 const EngineeringToolsPage = lazy(() => import("./pages/EngineeringToolsPage"));
 const ReportsPage = lazy(() => import("./pages/ReportsPage"));
 const AutomationPage = lazy(() => import("./pages/AutomationPage"));
@@ -47,11 +48,14 @@ const DownloadsPage = lazy(() => import("./pages/DownloadsPage"));
 import { getToken, setToken, removeToken, getStoredUser, setStoredUser, removeStoredUser, getCurrentUser, getCurrentPermissions, logout, captureAccountSession, isAccountSessionCurrent, DESKTOP_REAUTH_REQUIRED } from "./api/auth";
 import type { User } from "./api/auth";
 import { getDailyUsePreferences } from './api/system';
+import { cachedLabName, useLabIdentity, useLocalLabName } from './api/lab-identity';
+import { useLabWindowTitle } from './hooks/useLabWindowTitle';
 import { syncPendingChanges,getSyncRunSequence,markSyncServerUnavailable } from './api/sync';
 import {createAutomaticSync} from './api/automatic-sync';
 import {isSyncServerReachable} from './api/sync-health';
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { ToastProvider } from "./contexts/ToastContext";
+import { useBackgroundPollingPaused } from './lib/backgroundPolling';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1 } },
@@ -62,10 +66,16 @@ function AppContent() {
   const location = useLocation();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const backgroundPollingPaused = useBackgroundPollingPaused();
   const [user, setUser] = useState<User | null>(null);
   const [permissions, setPermissions] = useState<string[]>([]);
   useEffect(()=>{audioFocusCoordinator.reset();return()=>audioFocusCoordinator.reset();},[user?.id]);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const labAccountId = isAuthenticated ? user?.id : undefined;
+  const labIdentity = useLabIdentity(labAccountId, backgroundPollingPaused);
+  const localLabName = useLocalLabName(labAccountId);
+  const labName = localLabName ?? labIdentity.data?.name ?? cachedLabName(labAccountId);
+  useLabWindowTitle(labName);
   const [workspaceOwner,setWorkspaceOwner]=useState<User|null>(null);
   const [reauthenticating,setReauthenticating]=useState(false);
   const [signInNotice, setSignInNotice] = useState<string | null>(null);
@@ -160,7 +170,7 @@ function AppContent() {
   }, [queryClient]);
 
   useEffect(() => {
-    if (!isAuthenticated) return;
+    if (!isAuthenticated || backgroundPollingPaused) return;
 
     const automatic=createAutomaticSync({
       session:captureAccountSession,isCurrent:isAccountSessionCurrent,
@@ -178,7 +188,7 @@ function AppContent() {
       automatic.stop();
       window.removeEventListener('online', recover);
     };
-  }, [isAuthenticated,user?.id]);
+  }, [isAuthenticated,user?.id,backgroundPollingPaused]);
 
   useEffect(() => {
     const m = () => {
@@ -275,6 +285,7 @@ function AppContent() {
     if (p.startsWith('/assistant')) return 'Lab Assistant';
     if (p.startsWith('/users')) return 'Users';
     if (p.startsWith('/settings')) return 'Settings';
+    if (p.startsWith('/support')) return 'Support';
     if (p.startsWith('/reports')) return 'Reports';
     if (p.startsWith('/automation')) return 'Automation';
     if (p.startsWith('/daily-use')) return 'Media & System';
@@ -347,8 +358,8 @@ function AppContent() {
         <Sidebar user={user} permissions={permissions} onLogout={handleLogout} />
         <MobileDrawer open={mobileMenuOpen} onClose={() => setMobileMenuOpen(false)} user={user} onLogout={handleLogout} />
         <div className="desktop-workspace-main flex-1 flex flex-col min-w-0 min-h-0">
-          <TopBar title={getPageTitle()} onOpenCommandPalette={() => setCommandPaletteOpen(true)} onOpenSearchModal={() => setGlobalSearchModalOpen(true)} onScan={() => setDesktopScanOpen(true)} />
-          <MobileHeader title={getPageTitle()} onMenu={() => setMobileMenuOpen(true)} onScan={() => setMobileScanOpen(true)} />
+          <TopBar title={getPageTitle()} labName={labName} onOpenCommandPalette={() => setCommandPaletteOpen(true)} onOpenSearchModal={() => setGlobalSearchModalOpen(true)} />
+          <MobileHeader title={getPageTitle()} labName={labName} onMenu={() => setMobileMenuOpen(true)} onScan={() => setMobileScanOpen(true)} />
           <main className="app-main min-w-0 min-h-0 flex-1 overflow-y-auto overflow-x-hidden pb-safe">
             <div key={location.pathname} className="animate-fade-in h-full">
               <Routes>
@@ -385,6 +396,7 @@ function AppContent() {
                 <Route path="/assistant" element={<AssistantPage />} />
                 <Route path="/users" element={<UsersPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/support" element={<SupportPage />} />
                 <Route path="/reports" element={<ReportsPage />} />
                 <Route path="/automation" element={<AutomationPage />} />
                 <Route path="/daily-use" element={<MediaManager open onOpenMusic={() => selectDock('music')} canManageDownloads={permissions.includes('resources.edit')} />} />
@@ -392,12 +404,13 @@ function AppContent() {
             </div>
           </main>
         </div>
-        {rightPanelContent && rightPanelContent !== 'music' && rightPanelContent !== 'media' && (
+        {rightPanelContent && rightPanelContent !== 'music' && rightPanelContent !== 'media' &&
+          !(rightPanelContent === 'assistant' && location.pathname === '/assistant') && (
           <RightPanel title={rightPanelTitles[rightPanelContent]} hideHeader onClose={() => setRightPanelContent(null)}>
             {renderRightPanelContent()}
           </RightPanel>
         )}
-        <ActivityRail active={rightPanelContent} engineeringOpen={engineeringToolsOpen} musicOpen={musicDockOpen && !musicMinimized} mediaOpen={location.pathname === '/daily-use'} onSelect={selectDock} onToggleMusic={toggleMusic} />
+        <ActivityRail active={rightPanelContent} engineeringOpen={engineeringToolsOpen} musicOpen={musicDockOpen && !musicMinimized} mediaOpen={location.pathname === '/daily-use'} onSelect={selectDock} onToggleMusic={toggleMusic} onScan={() => setDesktopScanOpen(true)} />
       </div>
 
       {musicDockOpen && (
@@ -425,6 +438,7 @@ function AppContent() {
           >
             <SearchDock
               onClose={() => setGlobalSearchModalOpen(false)}
+              onNavigate={() => setGlobalSearchModalOpen(false)}
               onOpenFull={() => { setGlobalSearchModalOpen(false); navigate('/search'); }}
             />
           </section>

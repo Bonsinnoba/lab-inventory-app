@@ -33,9 +33,11 @@ export async function getResourceContext(resourceId, client = pool) {
     [resourceId]
   );
 
-  if (!result.rowCount) return null;
+  return resourceContext(result.rows);
+}
 
-  const rows = result.rows;
+function resourceContext(rows) {
+  if (!rows?.length) return null;
   if (!resourceBindings(rows)) return {
     resource: rows[0], projectId: null, invalid: true,
     reason: 'RESOURCE_ANCESTOR_CONTEXT_INVALID',
@@ -85,6 +87,10 @@ async function hasRestrictedEditAccess(context, user, client = pool) {
 
 export async function getResourceAccess(resourceId, user, client = pool) {
   const context = await getResourceContext(resourceId, client);
+  return accessForContext(context, user, client);
+}
+
+async function accessForContext(context, user, client) {
   if (!context) return { access: 'none', context: null };
   if (context.invalid) return { access: 'none', context };
 
@@ -101,6 +107,43 @@ export async function getResourceAccess(resourceId, user, client = pool) {
   // intentionally shared library. Any authenticated user may read them.
   if (user?.userId) return { access: 'shared', memberRole: null, context };
   return { access: 'none', memberRole: null, context };
+}
+
+export async function readableResourceRows(rows, user, {client=pool, onInvalid}={}) {
+  const visible=[];
+  const readWidth=client===pool?8:1;
+  // Bound the number of ancestry chains in each result, including deep folders.
+  for (let offset=0;offset<rows.length;offset+=256) {
+    const batch=rows.slice(offset,offset+256);
+    const {rows:chains}=await client.query(`
+      WITH RECURSIVE resource_chain AS (
+        SELECT r.id AS root_id, r.*, 0 AS depth, ARRAY[r.id] AS visited
+        FROM resources r WHERE r.id=ANY($1::uuid[])
+        UNION ALL
+        SELECT child.root_id, parent.*, child.depth+1, child.visited||parent.id
+        FROM resources parent JOIN resource_chain child ON child.parent_resource_id=parent.id
+        WHERE child.depth<31 AND NOT parent.id=ANY(child.visited)
+      )
+      SELECT rc.root_id, rc.id, rc.parent_resource_id, rc.project_id, rc.item_id, rc.note_id,
+             rc.uploaded_by, rc.kind, rc.name, rc.visibility, rc.depth,
+             n.id AS resolved_note_id, n.project_id AS note_project_id, n.visibility AS note_visibility
+      FROM resource_chain rc LEFT JOIN notes n ON n.id=rc.note_id
+      ORDER BY rc.root_id, rc.depth`,[batch.map(row=>row.id)]);
+    const grouped=new Map();
+    for (const row of chains) {
+      if (!grouped.has(row.root_id)) grouped.set(row.root_id,[]);
+      grouped.get(row.root_id).push(row);
+    }
+    for (let start=0;start<batch.length;start+=readWidth) {
+      const group=batch.slice(start,start+readWidth);
+      const checked=await Promise.all(group.map(row=>accessForContext(resourceContext(grouped.get(row.id)),user,client)));
+      for (const [index, result] of checked.entries()) {
+        if (result.context?.invalid) onInvalid?.();
+        else if (result.access!=='none') visible.push(group[index]);
+      }
+    }
+  }
+  return visible;
 }
 
 export async function requireResourceRead(resourceId, user, client = pool) {

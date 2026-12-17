@@ -9,3 +9,12 @@ test('legacy collapsible sections remain editable blocks and survive serializati
 test('video nodes retain safe source and captions through save/reopen',()=>{const m=manager(),reopened=m.parse(m.serialize(m.parse('[video: Clip](<https://example.com/movie.mp4>)')));assert.ok(nodes(reopened).some(n=>n.type==='noteVideo'&&n.attrs.src==='https://example.com/movie.mp4'));});
 
 test('resource image roundtrip stores only a stable ID and alt text, not file URLs or image bytes',()=>{const m=manager(),doc={type:'doc',content:[{type:'noteResourceImage',attrs:{resourceId:'image-123',alt:'Screenshot'}}]};const stored=m.serialize(doc);assert.match(stored,/!\[Screenshot\]\(labos-resource:image-123\)/);assert.doesNotMatch(stored,/data:|blob:|access_token|localhost|AppData/);const reopened=m.parse(stored);assert.ok(nodes(reopened).some(n=>n.type==='noteResourceImage'&&n.attrs.resourceId==='image-123'));});
+
+test('highlight and scientific notation marks reopen as formatting',()=>{
+  const m=manager();
+  const doc=m.parse('<mark>**Warning**</mark> H<sub>2</sub>O and cm<sup>2</sup>');
+  const reopened=nodes(m.parse(m.serialize(doc)));
+  for(const [text,mark] of [['Warning','noteHighlight'],['2','noteSubscript'],['2','noteSuperscript']]){
+    assert.ok(reopened.some(node=>node.text===text&&node.marks?.some(value=>value.type===mark)),mark);
+  }
+});

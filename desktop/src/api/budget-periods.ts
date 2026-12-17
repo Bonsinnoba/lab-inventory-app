@@ -1,3 +1,4 @@
+import {localFinanceCreate} from '../lib/localFinanceCreate';
 import { apiFetch } from './http';
 import { invoke } from '@tauri-apps/api/tauri';
 const isTauri=()=>typeof window!=='undefined'&&Boolean((window as any).__TAURI_IPC__);
@@ -34,7 +35,7 @@ export async function getCurrentBudgetPeriod(): Promise<BudgetPeriod | null> {
   return response.json();
 }
 
-export async function createBudgetPeriod(value:any):Promise<BudgetPeriod>{if(isTauri()){return await invoke<BudgetPeriod>('create_local_budget_period',{period:value})} const response=await apiFetch('/budget-periods',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});if(!response.ok)throw new Error('Failed to create');return response.json();}
+export async function createBudgetPeriod(value:any):Promise<BudgetPeriod>{if(isTauri()){return await invoke<BudgetPeriod>('create_local_budget_period',{period:localFinanceCreate(value)}).catch(error=>{throw error instanceof Error?error:new Error(String(error));})} const response=await apiFetch('/budget-periods',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});if(!response.ok)throw new Error('Failed to create');return response.json();}
 
 export async function updateBudgetPeriod(id:string,value:any):Promise<BudgetPeriod>{if(isTauri()){return await invoke<BudgetPeriod>('update_local_budget_period',{id,period:value})} const response=await apiFetch(`/budget-periods/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});if(!response.ok)throw new Error('Failed to update');return response.json();}
 

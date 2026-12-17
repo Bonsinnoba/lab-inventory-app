@@ -1,3 +1,4 @@
+import { DOWNLOAD_QUALITIES } from './download-format.js';
 import {createDownloadJob} from './download-queue-create.js';
 import {authorizeDownloadControl,downloadUuid} from './download-job-control.js';
 import {writeAuditLog} from './middleware/audit.js';
@@ -6,7 +7,7 @@ const fail=(status,code,message)=>{throw Object.assign(new Error(message),{statu
 export function queueHttpPayload(body){
   if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!['resource_id','quality','scheduled_for','priority'].includes(k)))fail(400,'INVALID_DOWNLOAD_REQUEST','Invalid download request');
   const resource_id=downloadUuid(body.resource_id),quality=body.quality??null,priority=body.priority??0;
-  if(quality!==null&&!['best','1080p','720p','480p'].includes(quality))fail(400,'INVALID_DOWNLOAD_QUALITY','Invalid download quality');
+  if(quality!==null&&!DOWNLOAD_QUALITIES.includes(quality))fail(400,'INVALID_DOWNLOAD_QUALITY','Invalid download quality');
   if(!Number.isInteger(priority)||priority< -100||priority>100)fail(400,'INVALID_DOWNLOAD_PRIORITY','Invalid download priority');
   let scheduled_for=body.scheduled_for??null;
   if(scheduled_for!==null){

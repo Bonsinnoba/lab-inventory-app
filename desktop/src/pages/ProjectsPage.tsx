@@ -1,3 +1,4 @@
+import { formatCedis } from '../lib/currency';
 import {useManualRefresh} from '../hooks/useManualRefresh';
 import { useQuery } from '@tanstack/react-query';
 import { getProjects, Project } from '../api/projects';
@@ -34,7 +35,7 @@ export default function ProjectsPage() {
         <td className="px-4 py-4"><div className="flex items-center gap-2"><span className="w-2 h-2 rounded-full shrink-0" aria-hidden="true" style={{ backgroundColor: statusColors[project.status], boxShadow: `0 0 8px ${statusColors[project.status]}66` }} /><span className="text-sm">{statusLabels[project.status]}</span></div></td>
         <td className="px-4 py-4"><span className={`inline-flex items-center rounded border px-2 py-0.5 text-[10px] uppercase tracking-wider font-medium ${priorityClasses[priority] || priorityClasses.normal}`}>{priority.replace(/_/g, ' ')}</span></td>
         <td className="px-4 py-4 text-sm text-text-secondary whitespace-nowrap">{formatDate(project.due_date)}</td>
-        <td className="px-4 py-4 text-right font-mono tabular-nums">{remaining !== null ? <span className={remaining < 0 ? 'text-status-danger' : 'text-text-primary'}>{remaining < 0 ? '−' : ''}${Math.abs(remaining).toFixed(2)}</span> : <span className="text-text-secondary">N/A</span>}</td>
+        <td className="px-4 py-4 text-right font-mono tabular-nums">{remaining !== null ? <span className={remaining < 0 ? 'text-status-danger' : 'text-text-primary'}>{formatCedis(remaining)}</span> : <span className="text-text-secondary">N/A</span>}</td>
         <td className="px-3 py-4 text-right"><ArrowRight size={15} className="ml-auto text-text-secondary opacity-40 transition-all group-hover:opacity-100 group-hover:text-accent" aria-hidden="true" /></td>
       </tr>; })}</tbody></table></div>
     </section>

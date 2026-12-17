@@ -25,10 +25,12 @@ function load({sourceKind="file",failMove=false,switchOnGuard=false,switchOnMove
       if(command==='create_local_resource_folder')return{id:'folder'};
       if(command==='local_authorization_guard'){if(switchOnGuard)current=false;return 'native-session';}
       if(command==='move_local_resource_attachment'){if(failMove)throw Error('SQLite write failed');if(switchOnMove)current=false;return{id:args.resourceId,project_id:args.destination.project_id};}
-      if(['export_local_resource_file','create_local_pdf_edit_copy','read_local_resource_markdown','save_local_resource_markdown','list_local_markdown_versions','read_local_markdown_version','read_local_docx','save_local_docx_copy'].includes(command)){
+      if(['export_local_resource_file','create_local_pdf_edit_copy','read_local_resource_markdown','save_local_resource_markdown','list_local_markdown_versions','read_local_markdown_version','read_local_docx','save_local_docx_copy','save_local_docx_edit','create_local_docx'].includes(command)){
         if(failEditor)throw Error('Local source unavailable');if(switchOnEditor)current=false;
         if(command==='export_local_resource_file')return true;
         if(command==='read_local_docx')return{html:'<p>Local DOCX</p>',messages:[]};
+        if(command==='save_local_docx_edit')return{id:args.resourceId,kind:'file'};
+        if(command==='create_local_docx')return{id:'created-document',kind:'file',name:args.filename};
         if(command==='list_local_markdown_versions')return[{change_id:'version',status:'discarded'}];
         if(command==='read_local_markdown_version')return '# Preserved';
         return command==='read_local_resource_markdown'?'# Local document':{id:command==='save_local_resource_markdown'?args.resourceId:'copy',kind:'file',derived_from_resource_id:args.resourceId};
@@ -163,6 +165,19 @@ test('failed or switched-session Markdown saves never fall back to server writes
 test('desktop PDF replacement delegates to native staging, with the opened revision',async()=>{
   const c=load();const file={name:'edited.pdf'};const result=await c.api.replaceResourceFile('existing',file,'revision');
   assert.equal(result.id,'existing');assert.equal(c.calls[0].command,'stagePdf');assert.equal(c.calls[0].args[2],'revision');
+});
+test('native Word creation and in-place edits stay on the authorized device',async()=>{
+  const c=load(),html='<p>Local document</p>';
+  assert.equal((await c.api.saveDocxEdit('source',html,'opened-revision')).id,'source');
+  assert.equal((await c.api.createDocxDocument('New.docx',html)).name,'New.docx');
+  const edit=c.calls.find(call=>call.command==='save_local_docx_edit');
+  assert.equal(edit.args.expectedRevision,'opened-revision');
+  assert.equal(edit.args.expectedSessionToken,'native-session');
+  assert.equal(edit.args.resourceId,'source');
+  for(const action of [
+    api=>api.saveDocxEdit('source',html,'opened-revision'),
+    api=>api.createDocxDocument('New.docx',html),
+  ])await assert.rejects(action(load({switchOnEditor:true}).api),/Account changed/);
 });
 test('saved-version review reauthorizes and passes account, resource and version identities',async()=>{
   const c=load();assert.equal((await c.api.listMarkdownSavedVersions('source'))[0].status,'discarded');

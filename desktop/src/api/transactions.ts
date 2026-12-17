@@ -1,4 +1,6 @@
-import { apiFetch } from './http';
+import {localFinanceCreate} from '../lib/localFinanceCreate';
+import { apiFetch, getApiErrorMessage } from './http';
+import {captureAccountSession,isAccountSessionCurrent} from './auth';
 import { invoke } from '@tauri-apps/api/tauri';
 const isTauri=()=>typeof window!=='undefined'&&Boolean((window as any).__TAURI_IPC__);
 
@@ -9,6 +11,7 @@ export interface Transaction {
   amount: number;
   date: string;
   vendor?: string;
+  supplier_id?: string | null;
   notes?: string;
   item_id?: string;
   project_id?: string;
@@ -54,7 +57,11 @@ export async function getTransactions(filters?: any): Promise<Transaction[]> {
         const date = String(transaction.date || transaction.created_at).slice(0, 10);
         if (filters.from && date < String(filters.from).slice(0, 10)) return false;
         if (filters.to && date > String(filters.to).slice(0, 10)) return false;
+        if (filters.item_id && transaction.item_id !== filters.item_id) return false;
+        if (filters.project_id && transaction.project_id !== filters.project_id) return false;
         if (filters.budget_period_id && transaction.budget_period_id !== filters.budget_period_id) return false;
+        if (filters.type && transaction.type !== filters.type) return false;
+        if (filters.direction && transaction.direction !== filters.direction) return false;
         return true;
       });
     } catch (error) { throw new Error('Local transaction access failed: ' + String(error)); }
@@ -120,7 +127,29 @@ export async function getTransactionSummary(filters?: {
   return response.json();
 }
 
-export async function createTransaction(transaction: Omit<Transaction,'id'|'created_at'|'updated_at'>): Promise<Transaction> { if(isTauri()){return await invoke<Transaction>('create_local_transaction',{transaction})} const response=await apiFetch('/transactions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(transaction)});if(!response.ok)throw new Error('Failed to create transaction');return response.json(); }
+export async function createTransaction(transaction: Omit<Transaction,'id'|'created_at'|'updated_at'>): Promise<Transaction> { if(isTauri()){return await invoke<Transaction>('create_local_transaction',{transaction:localFinanceCreate(transaction)}).catch(error=>{throw error instanceof Error?error:new Error(String(error));})} const response=await apiFetch('/transactions',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(transaction)});if(!response.ok)throw new Error(await getApiErrorMessage(response,'Failed to create transaction'));return response.json(); }
+
+export async function linkTransactionSupplier(transaction: Pick<Transaction,'id'|'supplier_id'>, supplierId:string):Promise<Transaction>{
+  const session=captureAccountSession();
+  if(!session)throw new Error('Sign in to link a supplier.');
+  const expectedSupplierId=transaction.supplier_id??null;
+  let updated:Transaction;
+  if(isTauri()){
+    updated=await invoke<Transaction>('link_local_transaction_supplier',{
+      expectedAccountId:session.accountId,transactionId:transaction.id,supplierId,expectedSupplierId,
+    }).catch(error=>{throw error instanceof Error?error:new Error(String(error));});
+  }else{
+    const response=await apiFetch(`/transactions/${encodeURIComponent(transaction.id)}/supplier`,{
+      method:'PATCH',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({supplier_id:supplierId,expected_supplier_id:expectedSupplierId}),
+    });
+    if(!response.ok)throw new Error(await getApiErrorMessage(response,'Unable to link supplier.'));
+    updated=await response.json();
+  }
+  if(!isAccountSessionCurrent(session))throw new Error('Account changed while linking the supplier.');
+  if(updated.id!==transaction.id||updated.supplier_id!==supplierId)throw new Error('The supplier link could not be confirmed.');
+  return updated;
+}
 
 export async function updateTransaction(id:string,transaction:Partial<Transaction>):Promise<Transaction>{if(isTauri()){return await invoke<Transaction>('update_local_transaction',{id,transaction})} const response=await apiFetch(`/transactions/${id}`,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(transaction)});if(!response.ok)throw new Error('Failed to update transaction');return response.json();}
 

@@ -118,7 +118,9 @@ export default function MusicDock({ onClose, onMinimize, onRestore, minimized = 
         })();
         const timer = window.setInterval(() => { if (readyRef.current)
             save(snapshot()); }, 5000);
-        return () => { live = false; mounted.current = false; clearInterval(timer); if (readyRef.current)
+        const libraryUpdated = () => { if (readyRef.current) void load(); };
+        window.addEventListener('labos:music-library-updated', libraryUpdated);
+        return () => { live = false; mounted.current = false; clearInterval(timer); window.removeEventListener('labos:music-library-updated', libraryUpdated); if (readyRef.current)
             save(snapshot()); if (urlRef.current)
             URL.revokeObjectURL(urlRef.current); };
     }, []);

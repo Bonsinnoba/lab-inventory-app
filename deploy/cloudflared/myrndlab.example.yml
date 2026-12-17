@@ -1,0 +1,8 @@
+tunnel: REPLACE_WITH_TUNNEL_UUID
+credentials-file: 'C:\Windows\System32\config\systemprofile\.cloudflared\REPLACE_WITH_TUNNEL_UUID.json'
+
+ingress:
+  - hostname: api.myrndlab.com
+    path: '^/api(/|$)'
+    service: http://127.0.0.1:4010
+  - service: http_status:404

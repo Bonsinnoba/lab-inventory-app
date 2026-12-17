@@ -14,6 +14,7 @@ function load(options={}){
     throw Error('Unexpected dependency '+p);
   }});
   return {api:exports,calls,events,refreshed:()=>refreshed,statusReads:()=>statusReads,timers,
+    preferenceChanged:()=>listeners.get('labos:copy-preferences-updated')?.(),
     invalidate:()=>{current=false;listeners.get('labos:auth-expired')?.()},
     next:async()=>{const entry=[...timers].sort((a,b)=>a[1].at-b[1].at)[0];assert.ok(entry,'expected a scheduled batch');timers.delete(entry[0]);now=entry[1].at;await entry[1].fn();},
     nextDelay:()=>Math.min(...[...timers.values()].map(t=>t.at-now)),
@@ -39,6 +40,24 @@ test('locally verified ready copies do not trigger network verification on each 
 });
 test('offline tokens and browser runtime do not start replication',async()=>{
   for(const options of [{offline:true},{browser:true}]){const t=load(options);await t.api.pullResourceFiles([{id:'a',kind:'file'}]);assert.equal(t.calls.length,0);}
+});
+test('a released file is skipped by automatic copies and only the requested resource is restored',async()=>{
+ const t=load({statuses:{released:{state:'released'},other:{state:'released'}}});
+ await t.api.pullResourceFiles([{id:'released',kind:'file'},{id:'other',kind:'file'}]);
+ assert.equal(t.calls.length,0);
+ await t.api.changeDeviceResourceCopy('released','restore');
+ assert.deepEqual(t.calls.map(c=>[c.command,c.args.resourceId,c.args.restore]),[['replicate_local_resource','released',true]]);
+ assert.equal(t.refreshed(),1);
+ assert.deepEqual(t.events,['labos:copy-preferences-updated','labos:resource-copies-updated']);
+});
+test('a rejected removal does not publish a release, and a local login cannot remove files',async()=>{
+ const t=load({fail:'pending'});
+ await assert.rejects(t.api.changeDeviceResourceCopy('pending','remove'),/File unavailable/);
+ assert.deepEqual(t.calls.map(c=>c.command),['release_local_resource']);
+ assert.equal(t.events.length,0);
+ const offline=load({offline:true});
+ await assert.rejects(offline.api.changeDeviceResourceCopy('pending','remove'),/sign in online/);
+ assert.equal(offline.calls.length,0);
 });
 test('account switch prevents capability refresh and further file reads',async()=>{
   const t=load({switch:true});await t.api.pullResourceFiles([{id:'a',kind:'file'},{id:'b',kind:'file'}]);assert.equal(t.calls.length,1);assert.equal(t.refreshed(),0);assert.equal(t.events.length,0);
@@ -163,4 +182,15 @@ test('metadata replaced during a status read requires fresh proof before copying
  await t.api.pullResourceFiles([{id:'new',kind:'file'}]);release();await old;
  assert.equal(t.calls.length,0);await t.next();
  assert.equal(t.statusReads(),2);assert.deepEqual(t.calls.map(c=>c.args.resourceId),['new']);assert.equal(t.timers.size,0);
+});
+
+ test('released copies stay off the PC until download preferences are resumed',async()=>{
+  const opts={statuses:{file:{state:'released'}}},t=load(opts);
+  await t.api.pullResourceFiles([{id:'file',kind:'file'}]);
+  assert.equal(t.calls.length,0);
+  opts.statuses={};
+  t.preferenceChanged();
+  await t.next();
+  assert.equal(t.calls.length,1);
+  assert.equal(t.calls[0].args.resourceId,'file');
 });

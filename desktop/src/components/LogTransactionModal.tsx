@@ -1,10 +1,12 @@
+import { formatCedis } from '../lib/currency';
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import { createTransaction, getTransactionSummary, Transaction } from '../api/transactions';
+import PurchaseVendorField from './PurchaseVendorField';
 import { getFundingSources, createFundingSource, FundingSource } from '../api/funding-sources';
 import { getItems, Item } from '../api/items';
 import { getProjects, Project } from '../api/projects';
-import { getBudgetPeriods, getCurrentBudgetPeriod, BudgetPeriod } from '../api/budget-periods';
-import { useState, useEffect } from 'react';
+import { getBudgetPeriods, BudgetPeriod } from '../api/budget-periods';
+import { useState } from 'react';
 import { AlertTriangle } from 'lucide-react';
 import { useToast } from '../contexts/ToastContext';
 
@@ -45,10 +47,6 @@ export default function LogTransactionModal({ onClose }: LogTransactionModalProp
     queryKey: ['budgetPeriods'],
     queryFn: getBudgetPeriods,
   });
-  const { data: currentBudgetPeriod } = useQuery<BudgetPeriod | null>({
-    queryKey: ['currentBudgetPeriod'],
-    queryFn: getCurrentBudgetPeriod,
-  });
   // Used only to warn (not block) if an expense would push the ledger
   // balance negative -- the person can still proceed, this just makes
   // sure it's a seen, deliberate choice rather than a silent surprise.
@@ -63,18 +61,13 @@ export default function LogTransactionModal({ onClose }: LogTransactionModalProp
     amount: '',
     date: new Date().toISOString().split('T')[0],
     vendor: '',
+    supplierId: '',
     funding_source_id: '',
     item_id: '',
     project_id: '',
     budget_period_id: '',
     notes: '',
   });
-
-  useEffect(() => {
-    if (currentBudgetPeriod && !formData.budget_period_id) {
-      setFormData((prev) => ({ ...prev, budget_period_id: currentBudgetPeriod.id }));
-    }
-  }, [currentBudgetPeriod, formData.budget_period_id]);
 
   // Funding source: pick an existing one, or fill these in to create a
   // brand new one as part of logging this transaction -- no more having
@@ -93,6 +86,7 @@ export default function LogTransactionModal({ onClose }: LogTransactionModalProp
     mutationFn: createTransaction,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['transactionSummary'] });
+      queryClient.invalidateQueries({ queryKey: ['transactions'] });
       queryClient.invalidateQueries({ queryKey: ['fundingSources'] });
       queryClient.invalidateQueries({ queryKey: ['item'] });
       queryClient.invalidateQueries({ queryKey: ['project'] });
@@ -151,15 +145,20 @@ export default function LogTransactionModal({ onClose }: LogTransactionModalProp
           contact_info: newSource.contact_info.trim() || undefined,
         });
         fundingSourceId = created.id;
+        setFormData(previous=>({...previous,funding_source_id:created.id}));
+        setSourceMode('existing');
+        queryClient.invalidateQueries({queryKey:['fundingSources']});
       } catch (err: any) {
         setFormError(err?.message || 'Failed to create the funding source');
         return;
       }
     }
 
+    const {supplierId,...transaction}=formData;
     createMutation.mutate({
-      ...formData,
+      ...transaction,
       amount: parseFloat(formData.amount),
+      supplier_id: formData.direction==='expense'&&formData.type==='purchase'?supplierId||undefined:undefined,
       item_id: formData.item_id || undefined,
       project_id: formData.project_id || undefined,
       funding_source_id: fundingSourceId,
@@ -226,7 +225,7 @@ export default function LogTransactionModal({ onClose }: LogTransactionModalProp
 
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm text-text-secondary mb-1">Amount *</label>
+              <label className="block text-sm text-text-secondary mb-1">Amount (GH₵) *</label>
               <input
                 type="number"
                 step="0.01"
@@ -259,7 +258,7 @@ export default function LogTransactionModal({ onClose }: LogTransactionModalProp
               <option value="">Auto-assign / no period</option>
               {budgetPeriods?.map((period) => (
                 <option key={period.id} value={period.id}>
-                  {period.label}{currentBudgetPeriod?.id === period.id ? ' (current)' : ''}
+                  {period.label}
                 </option>
               ))}
             </select>
@@ -271,14 +270,15 @@ export default function LogTransactionModal({ onClose }: LogTransactionModalProp
               <AlertTriangle size={16} className="flex-shrink-0 mt-0.5" />
               <span>
                 This expense will bring the ledger balance to{' '}
-                <span className="font-mono">${projectedNet!.toFixed(2)}</span> — more has been spent than has come
+                <span className="font-mono">{formatCedis(projectedNet)}</span> — more has been spent than has come
                 in. You can still log it, but worth knowing before you do.
               </span>
             </div>
           )}
 
           {formData.direction === 'expense' ? (
-            <div>
+            formData.type === 'purchase' ? <PurchaseVendorField supplierId={formData.supplierId} vendor={formData.vendor} disabled={isSubmitting}
+              onChange={value=>setFormData(current=>({...current,...value}))}/> : <div>
               <label className="block text-sm text-text-secondary mb-1">Vendor</label>
               <input
                 type="text"

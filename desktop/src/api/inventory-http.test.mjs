@@ -80,6 +80,13 @@ test('all browser mutations carry versions and stable retry identities',async()=
   assert.equal(c.requests.length,5);for(const r of c.requests){assert.ok(r.headers['Idempotency-Key']);const body=JSON.parse(r.body);assert.equal(body.expected_version??body.item_bases[0].version,7);}
   assert.ok(JSON.parse(c.requests[4].body).id);
 });
+test('browser item information uses the existing versioned edit request',async()=>{
+  const c=load(async()=>success());
+  const markdown='## Specifications\n\n- **Input** 5 V';
+  await c.api.updateItem(id,{reference_markdown:markdown},7);
+  assert.equal(c.requests[0].path,`/items/${id}`);
+  assert.deepEqual(JSON.parse(c.requests[0].body),{reference_markdown:markdown,expected_version:7});
+});
 test('a re-previewed uncertain workbook replays original row IDs and bases',async()=>{
   const store=storage(),plan=()=>({inventory_protocol:2,rows:[{operation:'create',record:{id:randomUUID(),name:'new',type:'tool',current_quantity:1}}],item_bases:[]});
   const a=load(async()=>{throw Error('lost ACK')},{store});await assert.rejects(a.http.writeInventoryHttp('/excel/inventory/import','POST',plan()));

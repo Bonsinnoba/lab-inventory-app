@@ -34,13 +34,13 @@ fn markdown(record:&local_resources::LocalResource)->bool{
 fn pdf(record:&local_resources::LocalResource)->bool{
     record.kind=="file"&&record.file_type=="pdf"&&record.original_filename.as_deref().unwrap_or(&record.name).to_lowercase().ends_with(".pdf")
 }
-fn editable_base(c:&Connection,record:&local_resources::LocalResource,revision:&str)->Result<(),String>{
+pub(crate) fn editable_base(c:&Connection,record:&local_resources::LocalResource,revision:&str)->Result<(),String>{
     if record.updated_at!=revision{return Err("Resource changed after the editor opened; your work is preserved. Review before saving".into())}
     let other:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM active_sync_outbox o WHERE entity_type='resource' AND entity_id=?1 AND synced_at IS NULL AND operation<>'edit_content' AND NOT(operation IN ('create','create_copy') AND COALESCE(json_extract(payload_json,'$.upload.protocol'),0)=1 AND EXISTS(SELECT 1 FROM local_resource_uploads u WHERE u.account_id=o.account_id AND u.change_id=o.change_id AND u.resource_id=o.entity_id AND u.state='ready')))",[&record.id],|r|r.get(0)).map_err(err)?;
     if other&&crate::local_resource_authority::require_pending_mutation_editor(c,record)?.is_none(){return Err("Sync the resource's pending metadata or attachment changes before editing its contents".into())}Ok(())
 }
 // Caller holds an IMMEDIATE transaction and has fsynced the immutable version.
-fn publish(c:&Connection,account:&str,change:&str,mut record:local_resources::LocalResource,size:u64,digest:&str,format:&str)->Result<local_resources::LocalResource,String>{
+pub(crate) fn publish(c:&Connection,account:&str,change:&str,mut record:local_resources::LocalResource,size:u64,digest:&str,format:&str)->Result<local_resources::LocalResource,String>{
     let previous:Option<String>=c.query_row("SELECT change_id FROM sync_outbox WHERE account_id=?1 AND entity_type='resource' AND entity_id=?2 AND synced_at IS NULL ORDER BY rowid DESC LIMIT 1",params![account,record.id],|r|r.get(0)).optional().map_err(err)?;
     let before=record.clone();
     let base=record.updated_at.clone();
@@ -86,7 +86,8 @@ pub(crate) fn readable(app:&AppHandle,c:&Connection,id:&str)->Result<(PathBuf,St
     if !pending&&!crate::local_resource_authority::content_revision_matches(c,&record,&change,revision.as_deref())?{return Err("Edited file needs revision verification".into())}
     let path=local_resource_uploads::file_path(app,&account,&change)?;
     if size<0||crate::working_store::len(&path).map_err(err)?!=size as u64{return Err("Saved editor bytes are incomplete".into())}
-    Ok((path,if pdf(&record){"application/pdf"}else{"text/plain; charset=utf-8"}.into(),size as u64))
+    let mime=if pdf(&record){"application/pdf"}else if crate::local_docx::is_docx(&record){crate::local_docx::MIME}else{"text/plain; charset=utf-8"};
+    Ok((path,mime.into(),size as u64))
 }
 
 #[tauri::command]

@@ -252,8 +252,8 @@ async function filterProjectRows(rows, user, projectIdField = 'project_id') {
   return allowed;
 }
 
-function source(type, id, title) {
-  return { type, id, title };
+function source(type, id, title, projectId) {
+  return { type, id, title, ...(projectId ? { project_id: projectId } : {}) };
 }
 
 function compact(value) {
@@ -299,7 +299,7 @@ async function searchGlobal({ query, types }, user) {
   const sources = [];
   const grouped = Object.fromEntries(pairs.map(([type, rows]) => [type, rows.map((row) => {
     const title = row.name || row.title || `${row.type || 'Transaction'} ${row.id}`;
-    sources.push(source(type, row.id, title));
+    sources.push(source(type, row.id, title, ['tasks','experiments','blocks'].includes(type) ? row.project_id : null));
     return row;
   })]));
   const all = pairs.flatMap(([type, rows]) => rows.map((row) => ({ ...row, result_type: type })))

@@ -94,8 +94,12 @@ export async function updateBlock(
 }
 
 export async function deleteBlock(blockId: string, projectId?: string,expected?:CanvasBlock): Promise<void> {
-  if(projectId){const localResult=await local<void>('delete_local_project_block',{projectId,recordId:blockId,expected:expected??null});if(localResult!==null)return;}
-  if(isTauri())requireLocalCanvasWrite();
+  if(isTauri()){
+    if(!projectId)requireLocalCanvasWrite();
+    // Rust's successful unit response is JSON null.
+    await local<void>('delete_local_project_block',{projectId,recordId:blockId,expected:expected??null});
+    return;
+  }
   return writeProjectWorkHttp(`/blocks/${blockId}`,'DELETE',{project_id:projectId,expected:reviewedProjectWork('block',expected)});
 }
 
@@ -110,7 +114,10 @@ export async function createConnector(
 }
 
 export async function deleteConnector(connectorId: string, projectId?: string,expected?:CanvasConnector): Promise<void> {
-  if(projectId){const localResult=await local<void>('delete_local_project_connector',{projectId,recordId:connectorId,expected:expected??null});if(localResult!==null)return;}
-  if(isTauri())requireLocalCanvasWrite();
+  if(isTauri()){
+    if(!projectId)requireLocalCanvasWrite();
+    await local<void>('delete_local_project_connector',{projectId,recordId:connectorId,expected:expected??null});
+    return;
+  }
   return writeProjectWorkHttp(`/connectors/${connectorId}`,'DELETE',{project_id:projectId,expected:reviewedProjectWork('connector',expected)});
 }

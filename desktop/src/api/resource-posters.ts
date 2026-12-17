@@ -3,8 +3,9 @@ import {captureAccountSession,isAccountSessionCurrent,captureServerRequest,isSer
 import {apiFetch,apiUrl} from './http';
 import {isTauriRuntime} from '../lib/runtime';
 import type {Resource} from './resources';
+import {isDownloadedAudio} from '../lib/download-media';
 
-export function hasVideoPoster(r:Resource){return r.file_type==='video'||!!r.local_media_filename;}
+export function hasVideoPoster(r:Resource){return !isDownloadedAudio(r)&&(r.file_type==='video'||!!r.local_media_filename);}
 export function serverPosterUrl(r:Resource){
   // Never attach the token to a resource-provided external URL.
   const token=getToken();return apiUrl(`/resources/${encodeURIComponent(r.id)}/thumbnail${token?'?access_token='+encodeURIComponent(token):''}`);

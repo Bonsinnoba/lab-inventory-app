@@ -22,6 +22,27 @@ const NoteFont=Mark.create({
  markdownTokenizer:{name:'noteFont',level:'inline',start:src=>src.indexOf('<span data-note-font='),tokenize(src,_tokens,lexer){const match=/^<span data-note-font="(sans|serif|mono)">([\s\S]*?)<\/span>/.exec(src);if(match)return {type:'noteFont',raw:match[0],family:match[1],tokens:lexer.inlineTokens(match[2])};}},
 });
 
+function inlineNoteMark(name:'noteHighlight'|'noteSuperscript'|'noteSubscript',tag:'mark'|'sup'|'sub'){
+ const open=`<${tag}>`,close=`</${tag}>`;
+ return Mark.create({
+  name,
+  excludes:tag==='sup'?'noteSubscript':tag==='sub'?'noteSuperscript':'',
+  parseHTML:()=>[{tag}],
+  renderHTML:()=>[tag,0],
+  parseMarkdown(token,helpers){return helpers.applyMark(name,helpers.parseInline(token.tokens||[]));},
+  renderMarkdown(node,helpers){return open+helpers.renderChildren(node)+close;},
+  markdownTokenizer:{name,level:'inline',start:source=>source.indexOf(open),tokenize(source,_tokens,lexer){
+   if(!source.startsWith(open))return;
+   const end=source.indexOf(close,open.length);
+   if(end<=open.length)return;
+   const text=source.slice(open.length,end);
+   if(text.includes('\n'))return;
+   return {type:name,raw:source.slice(0,end+close.length),tokens:lexer.inlineTokens(text)};
+  }},
+ });
+}
+const noteInlineMarks=[inlineNoteMark('noteHighlight','mark'),inlineNoteMark('noteSuperscript','sup'),inlineNoteMark('noteSubscript','sub')];
+
 function VideoView({node}:NodeViewProps){const src=safeNoteUrl(node.attrs.src||'');return <NodeViewWrapper contentEditable={false} className="note-video-block">{src?<FocusedResourceMedia kind="video" src={src}/>:<p>Video source unavailable.</p>}{node.attrs.caption&&<p className="text-xs text-text-secondary">{node.attrs.caption}</p>}<p className="text-[10px] text-text-secondary">External video requires connectivity and is subject to the app’s security and codec policy.</p></NodeViewWrapper>;}
 const NoteVideo=Node.create({
  name:'noteVideo',group:'block',atom:true,draggable:true,
@@ -54,6 +75,6 @@ const ResourceImage=Node.create({
  renderMarkdown(node){const id=String(node.attrs?.resourceId||'');return /^[\w-]{1,100}$/.test(id)?`![${String(node.attrs?.alt||'Image').replace(/[\\\[\]\r\n]/g,' ')}](labos-resource:${id})`:'';},
 });
 export function noteEditorExtensions():Extensions {
- return [StarterKit.configure({heading:{levels:[1,2,3]},link:{openOnClick:false,protocols:['labos-resource'],isAllowedUri:url=>!!safeNoteUrl(url)||/^labos-resource:[\w-]{1,100}$/.test(url),HTMLAttributes:{target:'_blank',rel:'noopener noreferrer'}}}),TableKit.configure({table:{resizable:false}}),TaskList,TaskItem.configure({nested:true}),SafeImage.configure({allowBase64:false}),ResourceImage,Details.configure({persist:true}),DetailsSummary,DetailsContent,LegacyDetails,NoteFont,NoteVideo,Markdown];
+ return [StarterKit.configure({heading:{levels:[1,2,3]},link:{openOnClick:false,protocols:['labos-resource'],isAllowedUri:url=>!!safeNoteUrl(url)||/^labos-resource:[\w-]{1,100}$/.test(url),HTMLAttributes:{target:'_blank',rel:'noopener noreferrer'}}}),TableKit.configure({table:{resizable:false}}),TaskList,TaskItem.configure({nested:true}),SafeImage.configure({allowBase64:false}),ResourceImage,Details.configure({persist:true}),DetailsSummary,DetailsContent,LegacyDetails,NoteFont,...noteInlineMarks,NoteVideo,Markdown];
 }
 

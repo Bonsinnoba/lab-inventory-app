@@ -1,22 +1,27 @@
+import { formatCedis } from '../lib/currency';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { getItem, updateItem, deleteItem, Item } from '../api/items';
 import { createTransaction, getTransactions, Transaction } from '../api/transactions';
+import PurchaseVendorField from '../components/PurchaseVendorField';
 import { getFundingSources, FundingSource } from '../api/funding-sources';
 import StatusLED from '../components/StatusLED';
 import ItemPicture from '../components/ItemPicture';
 import ItemHistoryPanel from '../components/ItemHistoryPanel';
 import ItemQrCode from '../components/ItemQrCode';
+import { generateItemSku } from '../api/item-sku';
 import InventoryMovementPanel from '../components/InventoryMovementPanel';
 import MaintenancePanel from '../components/MaintenancePanel';
 import Tabs from '../components/Tabs';
 import { SkeletonCard } from '../components/Skeleton';
 import { ArrowLeft, Edit, Trash2, Plus, Wrench } from 'lucide-react';
-import { useState } from 'react';
+import { lazy, Suspense, useState } from 'react';
 import { useNavigate, useParams, useLocation } from 'react-router-dom';
 import { useToast } from '../contexts/ToastContext';
 import { formatQuantity } from '../lib/utils';
 import { getManagedUsers } from '../api/users';
 import { getStoredUser } from '../api/auth';
+
+const ItemInformation = lazy(() => import('../components/ItemInformation'));
 
 export default function ItemDetailPage() {
   const { itemId } = useParams<{ itemId: string }>();
@@ -35,14 +40,15 @@ export default function ItemDetailPage() {
   const [isEditing, setIsEditing] = useState(false);
   const [editVersion, setEditVersion] = useState<number>();
   const [editForm, setEditForm] = useState<Partial<Item>>({});
-  const [transactionForm, setTransactionForm] = useState({ type: 'purchase' as Transaction['type'], direction: 'expense' as Transaction['direction'], amount: '', vendor: '', notes: '', funding_source_id: '' });
+  const [transactionForm, setTransactionForm] = useState({ type: 'purchase' as Transaction['type'], direction: 'expense' as Transaction['direction'], amount: '', vendor: '', supplierId: '', notes: '', funding_source_id: '' });
 
   const transactionMutation = useMutation({
     mutationFn: createTransaction,
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions', 'item', itemId] });
+      queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['transactionSummary'] });
       setShowTransactionForm(false);
-      setTransactionForm({ type: 'purchase', direction: 'expense', amount: '', vendor: '', notes: '', funding_source_id: '' });
+      setTransactionForm({ type: 'purchase', direction: 'expense', amount: '', vendor: '', supplierId: '', notes: '', funding_source_id: '' });
       showToast('Transaction logged');
     },
     onError: (err: any) => showToast(err?.message || 'Failed to log transaction', 'error'),
@@ -84,7 +90,8 @@ export default function ItemDetailPage() {
   const handleDelete = () => { if (window.confirm(`Delete "${item?.name}"? This can't be undone.`)) deleteMutation.mutate(); };
   const handleTransactionSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    transactionMutation.mutate({ ...transactionForm, amount: parseFloat(transactionForm.amount), item_id: itemId, funding_source_id: transactionForm.funding_source_id || undefined, date: new Date().toISOString().split('T')[0] });
+    const {supplierId,...transaction}=transactionForm;
+    transactionMutation.mutate({ ...transaction, supplier_id:transaction.direction==='expense'&&transaction.type==='purchase'?supplierId||undefined:undefined, amount: parseFloat(transactionForm.amount), item_id: itemId, funding_source_id: transactionForm.funding_source_id || undefined, date: new Date().toISOString().split('T')[0] });
   };
 
   if (isLoading) return <div className="p-6 max-w-2xl"><SkeletonCard /></div>;
@@ -114,7 +121,8 @@ export default function ItemDetailPage() {
     <Tabs tabs={tabs} activePath={location.pathname} />
 
     <div className="flex-1 overflow-auto p-6 max-w-[1400px] mx-auto w-full">
-      {activeTab === 'details' && <div className="bg-surface border border-border rounded-md p-6 w-full">
+      {activeTab === 'details' && <>
+      <div className="bg-surface border border-border rounded-md p-6 w-full">
         <h3 className="text-section-header font-ui font-semibold mb-4">Details</h3>
         <ItemPicture itemId={itemId!} imageResourceId={item.image_resource_id} expectedVersion={item.sync_version} />
         <div className="item-detail-field-grid">
@@ -124,7 +132,16 @@ export default function ItemDetailPage() {
               <div><label className="block text-text-secondary text-sm mb-1">Type</label>{isEditing ? <select value={editForm.type || item.type} onChange={e => setEditForm({ ...editForm, type: e.target.value })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent"><option value="tool">Tool</option><option value="component">Component</option><option value="equipment">Equipment</option><option value="material">Material</option><option value="chemical">Chemical</option><option value="consumable">Consumable</option><option value="instrument">Instrument</option><option value="spare_part">Spare Part</option></select> : <p className="text-text-primary capitalize">{item.type}</p>}</div>
             </div>
             <div className="space-y-4 min-w-0">
-              <div><label className="block text-text-secondary text-sm mb-1">SKU</label>{isEditing ? <input type="text" value={editForm.sku || item.sku || ''} onChange={e => setEditForm({ ...editForm, sku: e.target.value })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent" /> : <p className="text-text-primary font-mono">{item.sku || 'N/A'}</p>}</div>
+              <div>
+                <label htmlFor={isEditing ? 'item-sku' : undefined} className="block text-text-secondary text-sm mb-1">SKU</label>
+                {isEditing ? <>
+                  <input id="item-sku" type="text" value={editForm.sku ?? ''} onChange={e => setEditForm({ ...editForm, sku: e.target.value })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent" />
+                  {!editForm.sku?.trim() && <button type="button" className="mt-1 text-xs text-accent hover:underline" onClick={() => setEditForm({
+                    ...editForm,
+                    sku: generateItemSku(editForm.name || item.name, editForm.type || item.type),
+                  })}>Generate SKU</button>}
+                </> : <p className="text-text-primary font-mono">{item.sku?.trim() || 'Not set'}</p>}
+              </div>
               <div><label className="block text-text-secondary text-sm mb-1">Unit</label>{isEditing ? <input type="text" value={editForm.unit || item.unit || ''} onChange={e => setEditForm({ ...editForm, unit: e.target.value })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent" /> : <p className="text-text-primary">{item.unit || ''}</p>}</div>
             </div>
             <div className="space-y-4 min-w-0">
@@ -164,23 +181,23 @@ export default function ItemDetailPage() {
 
           <div className="item-detail-valuation grid grid-cols-2 gap-4 pt-2 border-t border-border">
             <div>
-              <label className="block text-text-secondary text-sm mb-1">Unit Cost</label>
+              <label className="block text-text-secondary text-sm mb-1">Unit Cost (GH₵)</label>
               {isEditing ? (
                 <input type="number" step="0.01" value={editForm.unit_cost ?? item.unit_cost ?? ''} onChange={e => setEditForm({ ...editForm, unit_cost: e.target.value ? parseFloat(e.target.value) : undefined })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent" />
               ) : (
                 <div>
-                  <p className="text-text-primary font-mono">{item.unit_cost != null ? `$${Number(item.unit_cost).toFixed(2)}` : '—'}</p>
+                  <p className="text-text-primary font-mono">{item.unit_cost != null ? formatCedis(item.unit_cost) : '—'}</p>
                   <p className="text-[11px] text-text-secondary mt-0.5">Recorded acquisition cost</p>
                 </div>
               )}
             </div>
             <div>
-              <label className="block text-text-secondary text-sm mb-1">Replacement Cost</label>
+              <label className="block text-text-secondary text-sm mb-1">Replacement Cost (GH₵)</label>
               {isEditing ? (
                 <input type="number" step="0.01" value={editForm.replacement_cost ?? item.replacement_cost ?? ''} onChange={e => setEditForm({ ...editForm, replacement_cost: e.target.value ? parseFloat(e.target.value) : undefined })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent" />
               ) : (
                 <div>
-                  <p className="text-text-primary font-mono">{item.replacement_cost != null ? `$${Number(item.replacement_cost).toFixed(2)}` : '—'}</p>
+                  <p className="text-text-primary font-mono">{item.replacement_cost != null ? formatCedis(item.replacement_cost) : '—'}</p>
                   <p className="text-[11px] text-text-secondary mt-0.5">Estimated cost to replace · Salvage recovery is recorded separately</p>
                 </div>
               )}
@@ -197,9 +214,15 @@ export default function ItemDetailPage() {
           </div>
 
           {!isEditing && item.next_maintenance_date && item.maintenance_interval_days && <button className="item-detail-maintenance-action flex items-center gap-2 px-3 py-1.5 bg-surface-raised border border-border rounded-sm hover:border-accent transition-colors text-sm disabled:opacity-50" onClick={() => { const next = new Date(); next.setDate(next.getDate() + item.maintenance_interval_days!); updateMutation.mutate({ next_maintenance_date: next.toISOString().split('T')[0] }); }} disabled={updateMutation.isPending}><Wrench size={14} />Mark Maintenance Done</button>}
-          {!isEditing && item.sku && <div className="item-detail-qr pt-3 border-t border-border"><ItemQrCode sku={item.sku} itemName={item.name} /></div>}
+          {!isEditing && item.sku?.trim() && <div className="item-detail-qr pt-3 border-t border-border"><ItemQrCode sku={item.sku} itemName={item.name} /></div>}
         </div>
-      </div>}
+      </div>
+      <div className="mt-4">
+        <Suspense fallback={<p role="status" className="text-sm text-text-secondary">Loading item information…</p>}>
+          <ItemInformation key={item.id} item={item} disabled={isEditing || updateMutation.isPending}/>
+        </Suspense>
+      </div>
+      </>}
 
       {activeTab === 'movements' && <InventoryMovementPanel item={item} />}
       {activeTab === 'maintenance' && <MaintenancePanel item={item} />}
@@ -207,8 +230,8 @@ export default function ItemDetailPage() {
         <div className="flex items-center justify-between mb-4"><h3 className="text-section-header font-ui font-semibold">Transaction History</h3><button onClick={() => setShowTransactionForm(!showTransactionForm)} className="flex items-center gap-2 px-3 py-1.5 bg-accent text-bg rounded-sm hover:bg-accent-dim transition-colors text-sm"><Plus size={16} />Log Transaction</button></div>
         {showTransactionForm && <form onSubmit={handleTransactionSubmit} className="space-y-4 mb-4 p-4 bg-surface-raised border border-border rounded-sm">
           <div className="grid grid-cols-2 gap-4"><div><label className="block text-text-secondary text-sm mb-1">Direction</label><select value={transactionForm.direction} onChange={e => setTransactionForm({ ...transactionForm, direction: e.target.value as 'income' | 'expense' })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent"><option value="expense">Expense</option><option value="income">Income</option></select></div><div><label className="block text-text-secondary text-sm mb-1">Type</label><select value={transactionForm.type} onChange={e => setTransactionForm({ ...transactionForm, type: e.target.value as Transaction['type'] })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent">{transactionForm.direction === 'expense' ? <><option value="purchase">Purchase</option><option value="repair">Repair</option><option value="replacement">Replacement</option><option value="project_expense">Project Expense</option><option value="other">Other</option></> : <><option value="donation">Donation</option><option value="investment">Investment</option><option value="grant">Grant</option><option value="lab_allocation">Lab Allocation</option><option value="other_income">Other Income</option></>}</select></div></div>
-          <div><label className="block text-text-secondary text-sm mb-1">Amount</label><input type="number" step="0.01" value={transactionForm.amount} onChange={e => setTransactionForm({ ...transactionForm, amount: e.target.value })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent" required /></div>
-          <div><label className="block text-text-secondary text-sm mb-1">Vendor (optional)</label><input type="text" value={transactionForm.vendor} onChange={e => setTransactionForm({ ...transactionForm, vendor: e.target.value })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent" /></div>
+          <div><label className="block text-text-secondary text-sm mb-1">Amount (GH₵)</label><input type="number" step="0.01" value={transactionForm.amount} onChange={e => setTransactionForm({ ...transactionForm, amount: e.target.value })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent" required /></div>
+          {transactionForm.direction==='expense'&&transactionForm.type==='purchase'?<PurchaseVendorField supplierId={transactionForm.supplierId} vendor={transactionForm.vendor} disabled={transactionMutation.isPending} onChange={value=>setTransactionForm(current=>({...current,...value}))}/>:<div><label className="block text-text-secondary text-sm mb-1">Vendor (optional)</label><input type="text" value={transactionForm.vendor} onChange={e => setTransactionForm({ ...transactionForm, vendor: e.target.value })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent" /></div>}
           {transactionForm.direction === 'income' && ['donation', 'investment', 'grant'].includes(transactionForm.type) && <div><label className="block text-text-secondary text-sm mb-1">Funding Source (required)</label><select value={transactionForm.funding_source_id} onChange={e => setTransactionForm({ ...transactionForm, funding_source_id: e.target.value })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent" required><option value="">Select funding source...</option>{fundingSources?.map(source => <option key={source.id} value={source.id}>{source.name}</option>)}</select></div>}
           <div><label className="block text-text-secondary text-sm mb-1">Notes (optional)</label><textarea value={transactionForm.notes} onChange={e => setTransactionForm({ ...transactionForm, notes: e.target.value })} className="w-full bg-bg border border-border rounded-sm px-3 py-2 text-text-primary text-sm focus:outline-none focus:border-accent" rows={2} /></div>
           <div className="flex gap-2"><button type="submit" disabled={transactionMutation.isPending} className="flex-1 px-4 py-2 bg-accent text-bg rounded-sm hover:bg-accent-dim transition-colors text-sm font-medium disabled:opacity-50">{transactionMutation.isPending ? 'Saving...' : 'Save Transaction'}</button><button type="button" onClick={() => setShowTransactionForm(false)} className="px-4 py-2 bg-surface border border-border rounded-sm hover:bg-surface-raised transition-colors text-sm">Cancel</button></div>
@@ -229,7 +252,7 @@ export default function ItemDetailPage() {
                     </span>
                   </div>
                   <span className={`font-mono text-sm font-semibold ${tx.direction === 'income' ? 'text-status-ok' : 'text-text-primary'}`}>
-                    {tx.direction === 'income' ? '+' : '-'}${parseFloat(String(tx.amount)).toFixed(2)}
+                    {tx.direction === 'income' ? '+' : '-'}{formatCedis(tx.amount)}
                   </span>
                 </div>
                 <div className="text-xs text-text-secondary mt-1">

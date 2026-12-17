@@ -8,10 +8,7 @@ const clampPageSize = (value) => Math.min(100, Math.max(1, Number(value) || 6));
 const pageMeta = (page, pageSize, total) => ({ page, page_size: pageSize, total, total_pages: Math.max(1, Math.ceil(total / pageSize)) });
 
 router.get('/items', async (req, res) => {
-  const page = Math.max(1, Number(req.query.page) || 1);
-  const pageSize = clampPageSize(req.query.page_size);
   const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
-  const offset = (page - 1) * pageSize;
   const values = [];
   const where = [];
   if (search) {
@@ -20,11 +17,9 @@ router.get('/items', async (req, res) => {
   }
   const predicate = where.length ? `WHERE ${where.join(' AND ')}` : '';
   try {
-    const count = await pool.query(`SELECT COUNT(*)::int AS total FROM items i LEFT JOIN storage_containers sc ON sc.id = i.storage_container_id ${predicate}`, values);
-    values.push(pageSize, offset);
-    const result = await pool.query(`SELECT i.*, l.name AS location_name, sc.name AS storage_container_name, sc.storage_location AS storage_container_location FROM items i LEFT JOIN locations l ON l.id = i.location_id LEFT JOIN storage_containers sc ON sc.id = i.storage_container_id ${predicate} ORDER BY i.name ASC LIMIT $${values.length - 1} OFFSET $${values.length}`, values);
-    res.json({ items: result.rows, ...pageMeta(page, pageSize, count.rows[0].total) });
-  } catch (err) { console.error(err); res.status(500).json({ error: { code: 'PHASE4_ITEMS_FAILED', message: 'Failed to fetch paginated inventory' } }); }
+    const result = await pool.query(`SELECT i.*, l.name AS location_name, sc.name AS storage_container_name, sc.storage_location AS storage_container_location FROM items i LEFT JOIN locations l ON l.id = i.location_id LEFT JOIN storage_containers sc ON sc.id = i.storage_container_id ${predicate} ORDER BY i.name ASC`, values);
+    res.json({ items: result.rows, page: 1, page_size: result.rowCount, total: result.rowCount, total_pages: 1 });
+  } catch (err) { console.error(err); res.status(500).json({ error: { code: 'PHASE4_ITEMS_FAILED', message: 'Failed to fetch inventory' } }); }
 });
 
 router.get('/containers', async (req, res) => {

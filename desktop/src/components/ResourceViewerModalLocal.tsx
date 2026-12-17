@@ -8,12 +8,11 @@ interface Props {
   outerResources?: Resource[];
   folderOriginId?: string;
   onClose: () => void;
-  onEdit?: (resource: Resource) => void;
 }
 
 // Keep the original link and its resource identity intact. The viewer chooses
 // verified local media separately from an explicit original-source online preview.
-export default function ResourceViewerModalLocal({ resource, resources = [], navigationIds, outerResources, folderOriginId, onClose, onEdit }: Props) {
+export default function ResourceViewerModalLocal({ resource, resources = [], navigationIds, outerResources, folderOriginId, onClose }: Props) {
   return (
     <ResourceViewerModal
       resource={resource}
@@ -22,7 +21,6 @@ export default function ResourceViewerModalLocal({ resource, resources = [], nav
       outerResources={outerResources}
       folderOriginId={folderOriginId}
       onClose={onClose}
-      onEdit={onEdit}
     />
   );
 }

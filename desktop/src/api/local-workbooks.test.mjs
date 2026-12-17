@@ -22,3 +22,15 @@ test('exports use one account-bound native snapshot and never retry over HTTP',a
  c=load({error:'not synchronized'});await assert.rejects(c.api.localWorkbookExport('inventory','Inventory',[],[]),/not synchronized/);assert.equal(c.calls.length,1);
  c=load({current:false});await assert.rejects(c.api.localWorkbookExport('inventory','Inventory',[],[]),/Account changed/);
 });
+test('templates and editable exports use the choices for their workbook domain',async()=>{
+ const c=load({permissions:['inventory.import','finance.create_expense','finance.import']});
+ const inventory=(await c.api.localWorkbookTemplate('inventory.import','Inventory',['Type','Status','Unit'],[]))[1];
+ assert.ok(inventory.dropdowns.Type.includes('component'));
+ assert.ok(inventory.dropdowns.Status.includes('retired'));
+ assert.ok(inventory.dropdowns.Unit.includes('pcs'));
+ const purchases=(await c.api.localWorkbookTemplate(['inventory.import','finance.create_expense'],'Purchases',['Type','Unit'],[]))[1];
+ assert.ok(purchases.dropdowns.Type.includes('spare_part'));
+ const finance=(await c.api.localWorkbookExport('finance','Transactions',['Direction','Type'],['direction','type']))[1];
+ assert.ok(finance.dropdowns.Direction.includes('expense'));
+ assert.ok(finance.dropdowns.Type.includes('grant'));
+});

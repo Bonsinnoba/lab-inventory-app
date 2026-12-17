@@ -18,16 +18,29 @@ import { pool } from '../db.js';
 import { writeAuditLog } from '../middleware/audit.js';
 import { getProjectAccess } from '../middleware/project-access.js';
 import { getUserPermissions } from '../middleware/permissions.js';
-import { getResourceAccess, getResourceContext, requireResourceRead, requireResourceEditor, validateResourceParent } from '../middleware/resource-access.js';
+import { getResourceAccess, getResourceContext, readableResourceRows, requireResourceRead, requireResourceEditor, validateResourceParent } from '../middleware/resource-access.js';
 import { canManageEntityGrants, isVisibility } from '../middleware/visibility.js';
 import { STORAGE_DIR, inferFileType, resolveStoragePath, sanitizeRelativePath } from '../storage.js';
 
 import { ensureResourcePoster, prepareResourcePoster } from '../resource-posters.js';
 import { resourceBinaryHandlers } from './resource-binaries.js';
 import resourceUploadsRouter from './resource-uploads.js';
+import {convertDocx} from '../docx-converter.js';
 
 const router = Router();
 router.use(resourceUploadsRouter);
+router.post('/docx-build',async(req,res)=>{
+  try{
+    const allowed=async()=>{
+      const permissions=await getUserPermissions(req.user.userId,req.user.role);
+      return permissions.has('resources.create')&&permissions.has('resources.view');
+    };
+    if(!await allowed())return res.status(403).json({error:'Resource create and view permissions required'});
+    const bytes=await convertDocx(req.body?.html);
+    if(!await allowed())return res.status(403).json({error:'Resource create and view permissions required'});
+    res.set('Cache-Control','no-store').type('application/vnd.openxmlformats-officedocument.wordprocessingml.document').send(bytes);
+  }catch(error){res.status(error.status||500).json({error:error.message||'Could not build Word document'});}
+});
 router.get('/:id/binary-manifest', resourceBinaryHandlers.manifest);
 router.get('/:id/binary', resourceBinaryHandlers.chunk);
 router.get('/:id/thumbnail',async(req,res)=>{
@@ -49,7 +62,7 @@ function parentFields(body) { return { item_id: body.item_id || null, project_id
 function validateAtMostOneParent({ item_id, project_id, note_id, parent_resource_id }) { return [item_id, project_id, note_id, parent_resource_id].filter(Boolean).length <= 1; }
 const KNOWLEDGE_CATEGORIES = new Set(['general','datasheet','manual','schematic','research','tutorial','reference','specification','image','cad','report','video','other']);
 function knowledgeMetadata(body) { const category = typeof body.category === 'string' && KNOWLEDGE_CATEGORIES.has(body.category) ? body.category : 'general'; const rawTags = Array.isArray(body.tags) ? body.tags : (typeof body.tags === 'string' ? (() => { try { return JSON.parse(body.tags); } catch { return body.tags.split(','); } })() : []); const tags = Array.isArray(rawTags) ? rawTags.map(v => String(v).trim()).filter(Boolean).slice(0, 30) : []; return { category, description: typeof body.description === 'string' ? body.description.trim().slice(0, 5000) : '', tags }; }
-router.get('/', async (req, res) => { const { item_id, project_id, note_id, parent_resource_id, include_descendants } = req.query; const conditions = []; const values = []; if (item_id) { values.push(item_id); conditions.push(`r.item_id = $${values.length}`); conditions.push(`r.id IS DISTINCT FROM (SELECT image_resource_id FROM items WHERE id = $${values.length})`); } if (project_id) { values.push(project_id); conditions.push(`r.project_id = $${values.length}`); } if (note_id) { values.push(note_id); conditions.push(`r.note_id = $${values.length}`); } if (parent_resource_id) { values.push(parent_resource_id); conditions.push(`r.parent_resource_id = $${values.length}`); } const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : include_descendants === 'true' ? '' : `WHERE r.parent_resource_id IS NULL`; try { if (project_id) { const access = await getProjectAccess(project_id, req.user); if (access.access === 'none') return res.status(403).json({ error: { code: 'PROJECT_ACCESS_REQUIRED', message: 'You do not have access to this project' } }); } if (note_id) { const parentCheck = await validateResourceParent({ noteId: note_id, user: req.user, requireEdit: false }); if (!parentCheck.ok) return res.status(parentCheck.status).json({ error: parentCheck.error }); } if (item_id) { const parentCheck = await validateResourceParent({ itemId: item_id, user: req.user, requireEdit: false }); if (!parentCheck.ok) return res.status(parentCheck.status).json({ error: parentCheck.error }); } if (parent_resource_id) { const parentCheck = await validateResourceParent({ parentResourceId: parent_resource_id, user: req.user, requireEdit: false }); if (!parentCheck.ok) return res.status(parentCheck.status).json({ error: parentCheck.error }); } const result = await pool.query(`SELECT r.id, r.name, r.name_source, r.kind, r.file_type, r.original_filename, r.mime_type, r.size_bytes, r.parent_resource_id, r.relative_path, r.url, r.thumbnail_url, r.category, r.description, r.tags, r.visibility, r.updated_at, r.created_at, r.item_id, r.project_id, r.note_id, i.name AS item_name, p.name AS project_name, n.title AS note_title FROM resources r LEFT JOIN items i ON r.item_id = i.id LEFT JOIN projects p ON r.project_id = p.id LEFT JOIN notes n ON r.note_id = n.id ${where} ORDER BY r.created_at DESC`, values); const visible = []; for (const row of result.rows) { const access = await getResourceAccess(row.id, req.user); if (access.access !== 'none' && !access.context?.invalid) visible.push(row); } res.json(visible); } catch (err) { console.error(err); res.status(500).json({ error: err.message || 'Failed to fetch resources' }); } });
+router.get('/', async (req, res) => { const { item_id, project_id, note_id, parent_resource_id, include_descendants } = req.query; const conditions = []; const values = []; if (item_id) { values.push(item_id); conditions.push(`r.item_id = $${values.length}`); conditions.push(`r.id IS DISTINCT FROM (SELECT image_resource_id FROM items WHERE id = $${values.length})`); } if (project_id) { values.push(project_id); conditions.push(`r.project_id = $${values.length}`); } if (note_id) { values.push(note_id); conditions.push(`r.note_id = $${values.length}`); } if (parent_resource_id) { values.push(parent_resource_id); conditions.push(`r.parent_resource_id = $${values.length}`); } const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : include_descendants === 'true' ? '' : `WHERE r.parent_resource_id IS NULL`; try { if (project_id) { const access = await getProjectAccess(project_id, req.user); if (access.access === 'none') return res.status(403).json({ error: { code: 'PROJECT_ACCESS_REQUIRED', message: 'You do not have access to this project' } }); } if (note_id) { const parentCheck = await validateResourceParent({ noteId: note_id, user: req.user, requireEdit: false }); if (!parentCheck.ok) return res.status(parentCheck.status).json({ error: parentCheck.error }); } if (item_id) { const parentCheck = await validateResourceParent({ itemId: item_id, user: req.user, requireEdit: false }); if (!parentCheck.ok) return res.status(parentCheck.status).json({ error: parentCheck.error }); } if (parent_resource_id) { const parentCheck = await validateResourceParent({ parentResourceId: parent_resource_id, user: req.user, requireEdit: false }); if (!parentCheck.ok) return res.status(parentCheck.status).json({ error: parentCheck.error }); } const result = await pool.query(`SELECT r.id, r.name, r.name_source, r.kind, r.file_type, r.original_filename, r.mime_type, r.size_bytes, r.parent_resource_id, r.relative_path, r.url, r.thumbnail_url, r.category, r.description, r.tags, r.visibility, r.updated_at, r.created_at, r.item_id, r.project_id, r.note_id, i.name AS item_name, p.name AS project_name, n.title AS note_title FROM resources r LEFT JOIN items i ON r.item_id = i.id LEFT JOIN projects p ON r.project_id = p.id LEFT JOIN notes n ON r.note_id = n.id ${where} ORDER BY r.created_at DESC`, values); res.json(await readableResourceRows(result.rows,req.user)); } catch (err) { console.error(err); res.status(500).json({ error: err.message || 'Failed to fetch resources' }); } });
 router.get('/:id/access-url', async (req, res) => {
   try {
     const result = await pool.query('SELECT id, kind FROM resources WHERE id = $1', [req.params.id]);
@@ -134,17 +147,7 @@ router.put('/:id/attachment', async (req,res)=>{
 });
 async function visibleResourceFacetRows(user) {
   const result = await pool.query('SELECT id,category,tags FROM resources');
-  const visible = [];
-  // Facets must obey the same ancestor, attached-Note, and project rules as
-  // the resource list. Keep concurrency bounded for large libraries.
-  for (let offset = 0; offset < result.rows.length; offset += 16) {
-    const batch = result.rows.slice(offset, offset + 16);
-    const access = await Promise.all(batch.map(row => getResourceAccess(row.id, user)));
-    for (let i = 0; i < batch.length; i++) {
-      if (access[i].access !== 'none' && !access[i].context?.invalid) visible.push(batch[i]);
-    }
-  }
-  return visible;
+  return readableResourceRows(result.rows,user);
 }
 router.get('/meta/tags', async (req,res)=>{
   try {

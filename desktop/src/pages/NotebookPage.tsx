@@ -1,5 +1,6 @@
+import { useLinkedRecord } from '../hooks/useLinkedRecord';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { getNotes, getAllTags, createNote, updateNote, deleteNote, Note } from '../api/notes';
+import { getNotes, getNote, getAllTags, createNote, updateNote, deleteNote, Note } from '../api/notes';
 import { getProjects, Project } from '../api/projects';
 import {
   Plus, Search, X, Trash2, Tag as TagIcon, Mic, Volume2, MoreHorizontal, Save, Square, Pause, Play,
@@ -17,6 +18,7 @@ type Draft = { id: string | 'new' | null; title: string; body: string; tags: str
 const EMPTY_DRAFT: Draft = { id: null, title: '', body: '', tags: [], project_id: null };
 
 export default function NotebookPage() {
+  const linked = useLinkedRecord();
   const queryClient = useQueryClient();
   const { showToast } = useToast();
   const [searchQuery, setSearchQuery] = useState('');
@@ -44,12 +46,20 @@ export default function NotebookPage() {
     queryFn: () => getNotes({ tag: selectedTag || undefined, search: searchQuery || undefined }),
   });
 
+  const linkedNoteQuery = useQuery({
+    queryKey: ['note-link', linked.id], queryFn: () => getNote(linked.id!),
+    enabled: !!linked.id && !isLoading && !notes.some(note => note.id === linked.id),
+  });
+  const extraNote = linkedNoteQuery.data?.id === linked.id ? linkedNoteQuery.data : undefined;
+  const noteRows = extraNote && !notes.some(note => note.id === extraNote.id) ? [extraNote, ...notes] : notes;
+  useEffect(() => { if(linked.id)setIsListCollapsed(false); },[linked.id,linked.key]);
+
   const { data: allTags = [] } = useQuery<string[]>({
     queryKey: ['tags'],
     queryFn: getAllTags,
   });
 
-  const originalNote = draft.id && draft.id !== 'new' ? notes.find((n) => n.id === draft.id) : null;
+  const originalNote = draft.id && draft.id !== 'new' ? noteRows.find((n) => n.id === draft.id) : null;
   const isDirty = draft.id === 'new'
     ? draft.title.trim() !== '' || draft.body.trim() !== ''
     : originalNote
@@ -60,12 +70,13 @@ export default function NotebookPage() {
   const createMutation = useMutation({
     mutationFn: (note: Omit<Note, 'id' | 'created_at' | 'updated_at'>) => createNote(note),
     onSuccess: (created) => {
+      queryClient.setQueryData<Note[]>(['notes',{tag:selectedTag,search:searchQuery}],old=>(old||[]).some(n=>n.id===created.id)?(old||[]).map(n=>n.id===created.id?created:n):[created,...(old||[])]);
       queryClient.invalidateQueries({ queryKey: ['project-workspace'] });
       queryClient.invalidateQueries({ queryKey: ['notes'] });
       queryClient.invalidateQueries({ queryKey: ['tags'] });
       queryClient.invalidateQueries({ queryKey: ['experience', 'dashboard'] });
       setDraft({ id: created.id, title: created.title, body: created.body, tags: created.tags, project_id: created.project_id || null });
-      showToast('Note created');
+      showToast('Note created','success',{routine:true});
     },
     onError: (err: any) => showToast(err?.message || 'Failed to create note', 'error'),
   });
@@ -73,12 +84,13 @@ export default function NotebookPage() {
   const updateMutation = useMutation({
     mutationFn: ({ id, note }: { id: string; note: Partial<Note> }) => updateNote(id, note),
     onSuccess: (updated) => {
+      queryClient.setQueryData<Note[]>(['notes',{tag:selectedTag,search:searchQuery}],old=>(old||[]).some(n=>n.id===updated.id)?(old||[]).map(n=>n.id===updated.id?updated:n):[updated,...(old||[])]);
       queryClient.invalidateQueries({ queryKey: ['project-workspace'] });
       queryClient.invalidateQueries({ queryKey: ['notes'] });
       queryClient.invalidateQueries({ queryKey: ['tags'] });
       queryClient.invalidateQueries({ queryKey: ['experience', 'dashboard'] });
       setDraft({ id: updated.id, title: updated.title, body: updated.body, tags: updated.tags, project_id: updated.project_id || null });
-      showToast('Note saved');
+      showToast('Note saved','success',{routine:true});
     },
     onError: (err: any) => showToast(err?.message || 'Failed to save note', 'error'),
   });
@@ -233,17 +245,19 @@ export default function NotebookPage() {
         </div>
 
         <div className="flex-1 overflow-y-auto">
+          {linked.id && linkedNoteQuery.isError && <p role="status" className="p-4 text-sm text-text-secondary">The linked note is unavailable in this workspace.</p>}
           {isLoading ? (
             <div className="p-4 text-text-secondary text-sm">Loading…</div>
-          ) : error ? (
+          ) : error && !extraNote ? (
             <div className="p-4 text-status-danger text-sm">Error loading notes</div>
-          ) : notes.length === 0 ? (
+          ) : noteRows.length === 0 ? (
             <div className="p-4 text-text-secondary text-sm text-center">No notes yet</div>
           ) : (
             <div className="divide-y divide-border">
-              {notes.map((note) => (
+              {noteRows.map((note) => (
                 <button
                   key={note.id}
+                  {...linked.target(note.id)}
                   onClick={() => handleSelectNote(note)}
                   className={`w-full text-left px-4 py-3 transition-colors ${
                     draft.id === note.id ? 'bg-accent/10 border-l-2 border-l-accent' : 'hover:bg-surface-raised border-l-2 border-l-transparent'
@@ -268,7 +282,7 @@ export default function NotebookPage() {
           </div>
         ) : (
           <>
-            <div className="flex items-center gap-3 px-4 py-2.5 border-b border-border flex-shrink-0">
+            <div className="notebook-note-header flex items-center gap-2 px-3 py-1.5 border-b border-border flex-shrink-0">
               <input
                 type="text"
                 placeholder="Note title..."
@@ -277,6 +291,7 @@ export default function NotebookPage() {
                 className="flex-1 bg-transparent text-text-primary text-base font-semibold placeholder:text-text-secondary focus:outline-none"
               />
               <div className="flex items-center gap-0.5 flex-shrink-0">
+                <span role="status" className="mr-2 text-xs text-text-secondary">{isSaving?'Saving…':draft.id==='new'?'Draft':isDirty?'Unsaved changes':'Saved'}</span>
                 <button
                   onClick={()=>{voiceDraft.current=draft;setShowVoice(true);}}
                   title="Voice input"
@@ -320,12 +335,15 @@ export default function NotebookPage() {
               <NoteComposer key={draft.id} editorRef={composerRef} value={draft.body} onChange={body=>setDraft(previous=>({...previous,body}))} onSave={handleSave} historyTarget={historyTarget} imagePasteBlocked={isSaving} onPastePendingChange={setPastePending} noteId={draft.id==='new'?undefined:draft.id||undefined} projectId={draft.project_id||undefined}/>
             </div>
 
-            <div className="px-4 py-2 border-t border-border flex-shrink-0">
-              <div className="flex items-center gap-2 flex-wrap">
+            <div className="notebook-note-footer border-t border-border flex-shrink-0">
+              <div className="notebook-note-footer-history">
+                {draft.id !== 'new' && originalNote && <NoteRevisionsPanel note={originalNote} onRestored={(restored) => setDraft({ id: restored.id, title: restored.title, body: restored.body, tags: restored.tags })} />}
+              </div>
+              <div className="notebook-note-footer-meta">
                 {draft.tags.map((tag) => (
                   <span
                     key={tag}
-                    className="px-2 py-1 bg-surface-raised border border-border rounded-sm text-xs text-text-secondary flex items-center gap-1"
+                    className="px-1.5 py-0.5 bg-surface-raised border border-border rounded-sm text-[11px] text-text-secondary flex items-center gap-1"
                   >
                     <TagIcon size={10} />
                     {tag}
@@ -334,11 +352,10 @@ export default function NotebookPage() {
                     </button>
                   </span>
                 ))}
-                <select value={draft.project_id || ''} onChange={(e) => setDraft({ ...draft, project_id: e.target.value || null })} className="px-2 py-1 bg-surface-raised border border-border rounded-sm text-xs text-text-secondary" title="Save to project">
+                <select aria-label="Save note to project" value={draft.project_id || ''} onChange={(e) => setDraft({ ...draft, project_id: e.target.value || null })} className="px-2 py-1 bg-surface-raised border border-border rounded-sm text-xs text-text-secondary" title="Save to project">
                   <option value="">No project</option>
                   {projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}
                 </select>
-                <span className="text-[10px] text-text-secondary">Save to project</span>
                 <input
                   type="text"
                   placeholder="Add tag..."
@@ -349,7 +366,6 @@ export default function NotebookPage() {
                 />
               </div>
             </div>
-            {draft.id !== 'new' && originalNote && <NoteRevisionsPanel note={originalNote} onRestored={(restored) => setDraft({ id: restored.id, title: restored.title, body: restored.body, tags: restored.tags })} />}
           </>
         )}
       </div>

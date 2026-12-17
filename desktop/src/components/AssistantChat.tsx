@@ -1,3 +1,6 @@
+import { Link } from 'react-router-dom';
+import { recordDestination } from '../lib/recordLinks';
+import AssistantMarkdown from './AssistantMarkdown';
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { Mic, Send, Bot, User, ShieldCheck, Plus, History, ExternalLink, Wrench, Settings2, Volume2, Square, StickyNote, Trash2, X, MoreVertical, ListOrdered, RotateCcw, ArrowDown, ChevronDown } from 'lucide-react';
 import { apiFetch, getApiErrorMessage } from '../api/http';
@@ -6,15 +9,17 @@ import { createNote } from '../api/notes';
 import { useQuery } from '@tanstack/react-query';
 import { useToast } from '../contexts/ToastContext';
 import {FocusedSpeech} from '../lib/focusedSpeech';
+import {scrollWithinPanel} from '../lib/scrollWithinPanel';
 import VoiceInputModal from './VoiceInputModal';
 import AssistantProposalsModal from './AssistantProposalsModal';
 import AssistantContextPopover from './AssistantContextPopover';
+import AssistantSuggestions from './AssistantSuggestions';
 import {scopeLabels,contextFromPreferences,contextIssue,normalizeAssistantContext,sameAssistantContext,type AssistantContext as ContextState} from '../lib/assistantContext';
 import {captureAccountSession,isAccountSessionCurrent,getStoredUser} from '../api/auth';
 import {responsePrompts as collectResponsePrompts, canRestorePrompt, nearConversationEnd} from '../lib/assistantPresentation';
 
 interface ChatMessage { role: 'user' | 'model'; content: string; }
-interface SourceRef { type: string; id: string; title: string; }
+interface SourceRef { type: string; id: string; title: string; project_id?: string | null; }
 interface Conversation { id: string; title: string; created_at: string; updated_at: string; }
 interface Props { fullPage?: boolean; onClose?: () => void; }
 
@@ -25,18 +30,6 @@ const customOptions = [
   ['search_global','Global search'],['list_projects','Project list'],['get_project_financials','Project financials'],['list_recent_activity','Recent activity']
 ];
 
-function Markdown({ text }: { text: string }) {
-  const lines = text.split(/\r?\n/); const out: JSX.Element[] = []; let i=0;
-  while(i<lines.length){ const line=lines[i];
-    if(!line.trim()){i++;continue;}
-    if(/^```/.test(line)){ const code=[]; i++; while(i<lines.length&&!/^```/.test(lines[i])){code.push(lines[i]);i++;} i++; out.push(<pre key={out.length} className="assistant-code my-2 p-3 overflow-x-auto bg-bg border border-border text-xs font-mono whitespace-pre">{code.join('\n')}</pre>); continue; }
-    if(/^#{1,3}\s/.test(line)){ const level=(line.match(/^#+/)||['#'])[0].length; const C=level===1?'h3':level===2?'h4':'h5'; out.push(<C key={out.length} className="font-semibold mt-3 mb-1">{line.replace(/^#{1,3}\s/,'')}</C>); i++; continue; }
-    if(/^[-*]\s/.test(line)){ const items=[]; while(i<lines.length&&/^[-*]\s/.test(lines[i])){items.push(lines[i].replace(/^[-*]\s/,''));i++;} out.push(<ul key={out.length} className="list-disc pl-5 my-2 space-y-1">{items.map((x,j)=><li key={j}>{inline(x)}</li>)}</ul>); continue; }
-    if(/^\d+\.\s/.test(line)){ const items=[]; while(i<lines.length&&/^\d+\.\s/.test(lines[i])){items.push(lines[i].replace(/^\d+\.\s/,''));i++;} out.push(<ol key={out.length} className="list-decimal pl-5 my-2 space-y-1">{items.map((x,j)=><li key={j}>{inline(x)}</li>)}</ol>); continue; }
-    out.push(<p key={out.length} className="my-1">{inline(line)}</p>); i++;
-  } return <div className="leading-relaxed">{out}</div>;
-}
-function inline(s:string){ const parts=s.split(/(`[^`]+`|\*\*[^*]+\*\*)/g); return <>{parts.map((p,i)=>p.startsWith('`')?<code key={i} className="px-1 py-0.5 bg-surface-raised rounded text-xs font-mono">{p.slice(1,-1)}</code>:p.startsWith('**')?<strong key={i}>{p.slice(2,-2)}</strong>:p)}</>; }
 function formatConversationTime(value:string){const date=new Date(value);if(Number.isNaN(date.getTime()))return '';const minutes=Math.floor(Math.max(0,Date.now()-date.getTime())/60000);if(minutes<1)return 'just now';if(minutes<60)return `${minutes}m ago`;const hours=Math.floor(minutes/60);if(hours<24)return `${hours}h ago`;const days=Math.floor(hours/24);return days<7?`${days}d ago`:date.toLocaleDateString();}
 
 export default function AssistantChat({ fullPage = false, onClose }: Props) {
@@ -79,7 +72,7 @@ export default function AssistantChat({ fullPage = false, onClose }: Props) {
     speech.current=controller;
     return()=>{controller.dispose();if(speech.current===controller)speech.current=null;};
   },[]);
-  useEffect(()=>{if(!followLatestRef.current)return;const frame=requestAnimationFrame(()=>{if(followLatestRef.current)scrollRef.current?.scrollTo({top:scrollRef.current.scrollHeight,behavior:'auto'});});return()=>cancelAnimationFrame(frame);},[messages,toolStatus]);
+  useEffect(()=>{if(!followLatestRef.current)return;const frame=requestAnimationFrame(()=>{if(followLatestRef.current)scrollRef.current?.scrollTo({top:messages.length?scrollRef.current.scrollHeight:0,behavior:'auto'});});return()=>cancelAnimationFrame(frame);},[messages,toolStatus]);
   useEffect(()=>{const textarea=composerInputRef.current;if(!textarea)return;const maxHeight=162;textarea.style.height='auto';const contentHeight=textarea.scrollHeight;textarea.style.height=`${Math.max(54,Math.min(contentHeight,maxHeight))}px`;textarea.style.overflowY=contentHeight>maxHeight?'auto':'hidden';},[input]);
 
   const openContext=()=>{if(!contextReady||contextSaveLock.current)return;setShowContext(true);setShowHistory(false);setShowAssistantMenu(false);setShowJumpMenu(false);};
@@ -103,15 +96,21 @@ export default function AssistantChat({ fullPage = false, onClose }: Props) {
     speech.current?.speak(text);setSpeakingIndex(index);
   };
   const exportToNotes=async(text:string)=>{try{await createNote({title:`Assistant response — ${new Date().toLocaleString()}`,body:text,tags:['assistant']});showToast('Response exported to Notes');}catch(e){showToast(e instanceof Error?e.message:'Failed to export response','error');}};
-  const allowedCustom=useMemo(()=>Array.isArray(capabilities?.tools)?capabilities.tools:[],[capabilities]);
+  const allowedCustom=useMemo<string[]>(()=>Array.isArray(capabilities?.tools)?capabilities.tools.filter((tool:unknown):tool is string=>typeof tool==='string'):[],[capabilities]);
+  const selectedProject=projects.find(project=>project.id===context.projectId);
+  const chooseSuggestion=(prompt:string)=>{
+    if(!canRestorePrompt(input,prompt)||showContext||contextSaveLock.current)return;
+    setInput(prompt);
+    composerInputRef.current?.focus();
+  };
   const responsePrompts=useMemo(()=>collectResponsePrompts(messages),[messages]);
   const promptByResponse=useMemo(()=>new Map(responsePrompts.map(prompt=>[prompt.index,prompt.question])),[responsePrompts]);
   const restorePrompt=(prompt:string)=>{
     if(isStreaming||!canRestorePrompt(input,prompt))return;
     setInput(prompt);composerInputRef.current?.focus();
-    showToast('Prompt restored. Review it and the context, then send when ready.');
+    showToast('Prompt restored. Review it and the context, then send when ready.','info',{routine:true});
   };
-  const jumpToResponse=(index:number)=>{followLatestRef.current=false;setFollowLatest(false);setShowJumpMenu(false);scrollRef.current?.querySelector(`[data-response-index="${index}"]`)?.scrollIntoView({behavior:'auto',block:'start'});jumpButtonRef.current?.focus();};
+  const jumpToResponse=(index:number)=>{followLatestRef.current=false;setFollowLatest(false);setShowJumpMenu(false);scrollWithinPanel(scrollRef.current?.querySelector<HTMLElement>(`[data-response-index="${index}"]`));jumpButtonRef.current?.focus({preventScroll:true});};
   const handleJumpMenuKeyDown=(event:React.KeyboardEvent<HTMLDivElement>)=>{const items=Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'));if(!items.length)return;const current=items.indexOf(document.activeElement as HTMLButtonElement);let next:number|undefined;if(event.key==='ArrowDown')next=(current+1)%items.length;else if(event.key==='ArrowUp')next=current<=0?items.length-1:current-1;else if(event.key==='Home')next=0;else if(event.key==='End')next=items.length-1;if(next!==undefined){event.preventDefault();items[next].focus();}};
   const shellClass=fullPage?'flex flex-col h-full min-h-0 bg-surface border border-border rounded-md':'flex flex-col h-full';
 
@@ -139,10 +138,30 @@ export default function AssistantChat({ fullPage = false, onClose }: Props) {
     </section>}
     <div ref={scrollRef} onScroll={event=>{const node=event.currentTarget;const next=nearConversationEnd(node.scrollTop,node.scrollHeight,node.clientHeight);followLatestRef.current=next;setFollowLatest(next);}} className="flex-1 overflow-y-auto min-h-0">
       <div className="assistant-transcript p-4 space-y-5">
-        {messages.length===0&&<div className="assistant-empty"><Bot size={38} className="mx-auto mb-3 text-accent"/><h2 className="text-base font-semibold mb-2">Ask the lab anything</h2><p className="text-sm text-text-secondary">{context.scope==='none'?'Ask a general question, or choose context below to work with lab data.':<>{scopeLabels[context.scope]} context is active{context.projectId?` for ${projects.find(p=>p.id===context.projectId)?.name||'your selected project'}`:''}. Only data you may access is shared.</>}</p>{capabilityStatus==='ready'&&!capabilities?.enabled&&<p className="assistant-setup-hint">{getStoredUser()?.role==='admin'?<a href="#/settings">Configure a provider in Settings → AI & Models</a>:'Ask a lab administrator to configure an AI provider.'}</p>}<div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mt-5 text-left">{['Summarize this project','What experiments are active?','Find notes about ESP32','What should I inspect next?'].map(q=><button key={q} onClick={()=>setInput(q)} className="assistant-suggestion">{q}</button>)}</div></div>}
-        {messages.map((msg,i)=><div key={i} data-response-index={msg.role==='model'?i:undefined} className={`assistant-message flex gap-2 items-start ${msg.role==='model'?'scroll-mt-3':''}`}><div className={`w-7 h-7 rounded-sm flex items-center justify-center flex-shrink-0 ${msg.role==='user'?'bg-accent/20 text-accent':'bg-surface-raised text-text-secondary'}`}>{msg.role==='user'?<User size={14}/>:<Bot size={14}/>}</div><div className="flex-1 min-w-0 text-sm text-text-primary break-words">{msg.role==='model'&&msg.content?<Markdown text={msg.content}/>:msg.content||(isStreaming&&i===messages.length-1?<span className="text-text-secondary">thinking…</span>:'')}{msg.role==='model'&&msg.content&&<div className="flex flex-wrap gap-1 mt-2"><button onClick={()=>readAloud(msg.content,i)} className="assistant-response-action">{speakingIndex===i?<Square size={11}/>:<Volume2 size={11}/>} Read aloud</button><button onClick={()=>exportToNotes(msg.content)} className="assistant-response-action"><StickyNote size={11}/> Export to Notes</button>{promptByResponse.has(i)&&<button type="button" disabled={isStreaming||!canRestorePrompt(input,promptByResponse.get(i)!)} onClick={()=>restorePrompt(promptByResponse.get(i)!)} title={isStreaming?'Wait for the current response to finish':!canRestorePrompt(input,promptByResponse.get(i)!)?'Send or clear your current draft first':'Restore this prompt to the composer for review; nothing is sent automatically'} className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[10px] text-text-secondary hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"><RotateCcw size={11}/>Edit and retry</button>}</div>}</div></div>)}
+        {messages.length===0&&<div className="assistant-empty">
+          <header className="assistant-welcome">
+            <span className="assistant-welcome-icon"><Bot size={24} aria-hidden="true" /></span>
+            <div>
+              <h2>{selectedProject ? `Work on ${selectedProject.name}` : 'Ask the lab anything'}</h2>
+              <p>{context.scope==='none' ? 'Start with a general question or choose lab context below.' : `${scopeLabels[context.scope]} context is active.`}</p>
+            </div>
+          </header>
+          {capabilityStatus==='ready'&&!capabilities?.enabled&&<p className="assistant-setup-hint">{getStoredUser()?.role==='admin'?<a href="#/settings">Configure a provider in Settings → AI & Models</a>:'Ask a lab administrator to configure an AI provider.'}</p>}
+          <AssistantSuggestions context={context} tools={allowedCustom}
+            paused={Boolean(input.trim())||showContext||contextSaving||showHistory||showAssistantMenu||showVoice||showProposals}
+            onChoose={chooseSuggestion}/>
+        </div>}
+        {messages.map((msg,i)=><div key={i} data-response-index={msg.role==='model'?i:undefined} className={`assistant-message flex gap-2 items-start ${msg.role==='model'?'scroll-mt-3':''}`}><div className={`w-7 h-7 rounded-sm flex items-center justify-center flex-shrink-0 ${msg.role==='user'?'bg-accent/20 text-accent':'bg-surface-raised text-text-secondary'}`}>{msg.role==='user'?<User size={14}/>:<Bot size={14}/>}</div><div className="flex-1 min-w-0 text-sm text-text-primary break-words">{msg.role==='model'&&msg.content?<AssistantMarkdown text={msg.content}/>:msg.content||(isStreaming&&i===messages.length-1?<span className="text-text-secondary">thinking…</span>:'')}{msg.role==='model'&&msg.content&&<div className="flex flex-wrap gap-1 mt-2"><button onClick={()=>readAloud(msg.content,i)} className="assistant-response-action">{speakingIndex===i?<Square size={11}/>:<Volume2 size={11}/>} Read aloud</button><button onClick={()=>exportToNotes(msg.content)} className="assistant-response-action"><StickyNote size={11}/> Export to Notes</button>{promptByResponse.has(i)&&<button type="button" disabled={isStreaming||!canRestorePrompt(input,promptByResponse.get(i)!)} onClick={()=>restorePrompt(promptByResponse.get(i)!)} title={isStreaming?'Wait for the current response to finish':!canRestorePrompt(input,promptByResponse.get(i)!)?'Send or clear your current draft first':'Restore this prompt to the composer for review; nothing is sent automatically'} className="inline-flex items-center gap-1 rounded border border-border px-2 py-1 text-[10px] text-text-secondary hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"><RotateCcw size={11}/>Edit and retry</button>}</div>}</div></div>)}
         {toolStatus&&<div className="text-xs text-text-secondary flex items-center gap-2"><Wrench size={13}/>{toolStatus}</div>}{error&&<div className="assistant-inline-error" role="alert">{error}</div>}
-        {sources.length>0&&<div className="assistant-sources"><div className="text-xs font-medium mb-2">Sources consulted</div><div className="flex flex-wrap gap-2">{sources.map(s=><span key={`${s.type}:${s.id}`} className="inline-flex items-center gap-1 px-2 py-1 rounded-sm border border-border text-[11px] text-text-secondary"><span className="text-accent">{sourceLabel[s.type]||s.type}</span><span className="truncate max-w-44">{s.title}</span><ExternalLink size={10}/></span>)}</div></div>}
+        {sources.length>0&&<div className="assistant-sources"><div className="text-xs font-medium mb-2">Sources consulted</div><div className="flex flex-wrap gap-2">{sources.map((source,i)=>{
+          const destination=recordDestination(source);
+          const kind=sourceLabel[source.type]||source.type;
+          const label=<><span className="text-accent">{kind}</span><span className="truncate max-w-44">{source.title}</span></>;
+          const className="inline-flex min-w-0 items-center gap-1.5 rounded border border-border px-2 py-1 text-[11px] text-text-secondary";
+          return destination
+            ? <Link key={`${source.type}-${source.id}-${i}`} to={destination} className={`${className} hover:border-accent hover:text-text-primary`} title={source.title}>{label}<ExternalLink size={10} aria-hidden="true"/></Link>
+            : <span key={`${source.type}-${source.id}-${i}`} className={className}>{label}</span>;
+        })}</div></div>}
       </div>
     </div>
     <div ref={composerRef} className="assistant-composer relative z-30 flex-shrink-0 p-3">

@@ -29,6 +29,8 @@ export function validateDocxHtml(html) {
         else if (['alt', 'title'].includes(key)) safe[key] = value.slice(0, 1000);
         else if (name === 'a' && key === 'href' && /^(https?:\/\/|mailto:|#)/i.test(value)) safe.href = value;
       }
+      const alignment=/^labos-align-(left|center|right)$/.exec(attributes.class||'');
+      if(alignment&&/^(p|h[1-6])$/.test(name))safe.style=[safe.style,`text-align:${alignment[1]}`].filter(Boolean).join(';');
       if (name === 'img') {
         if (++images > 32) invalid('DOCX supports at most 32 images');
         const match = /^data:image\/(png|jpeg|gif);base64,([A-Za-z0-9+/]+={0,2})$/.exec(attributes.src || '');

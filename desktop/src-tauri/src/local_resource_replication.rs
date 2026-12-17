@@ -14,7 +14,11 @@ use tauri::AppHandle;
 
 const CHUNK: u64 = 4 * 1024 * 1024;
 static COPYING: AtomicBool = AtomicBool::new(false);
-struct CopyGuard;
+pub(crate) struct CopyGuard;
+pub(crate) fn claim_copy_worker() -> Result<CopyGuard,String> {
+    COPYING.compare_exchange(false,true,Ordering::AcqRel,Ordering::Acquire)
+        .map(|_| CopyGuard).map_err(|_| "File copy worker busy. Try again shortly.".into())
+}
 impl Drop for CopyGuard {
     fn drop(&mut self) {
         COPYING.store(false, Ordering::Release);
@@ -24,9 +28,9 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 pub(crate) fn schema(c: &Connection) -> Result<(), String> {
-    c.execute_batch("CREATE TABLE IF NOT EXISTS local_resource_copies(account_id TEXT NOT NULL,resource_id TEXT NOT NULL,origin TEXT NOT NULL,revision TEXT NOT NULL,sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL,mime_type TEXT NOT NULL,verified_bytes INTEGER NOT NULL DEFAULT 0,state TEXT NOT NULL DEFAULT 'copying',last_error TEXT,PRIMARY KEY(account_id,resource_id)); CREATE TABLE IF NOT EXISTS local_resource_copy_errors(account_id TEXT NOT NULL,resource_id TEXT NOT NULL,message TEXT NOT NULL,PRIMARY KEY(account_id,resource_id));").map_err(err)
+    c.execute_batch("CREATE TABLE IF NOT EXISTS local_resource_copies(account_id TEXT NOT NULL,resource_id TEXT NOT NULL,origin TEXT NOT NULL,revision TEXT NOT NULL,sha256 TEXT NOT NULL,size_bytes INTEGER NOT NULL,mime_type TEXT NOT NULL,verified_bytes INTEGER NOT NULL DEFAULT 0,state TEXT NOT NULL DEFAULT 'copying',last_error TEXT,PRIMARY KEY(account_id,resource_id)); CREATE TABLE IF NOT EXISTS local_resource_copy_errors(account_id TEXT NOT NULL,resource_id TEXT NOT NULL,message TEXT NOT NULL,PRIMARY KEY(account_id,resource_id)); CREATE TABLE IF NOT EXISTS local_resource_copy_opt_out(account_id TEXT NOT NULL,resource_id TEXT NOT NULL,PRIMARY KEY(account_id,resource_id));").map_err(err)
 }
-fn authorize(c:&Connection,account:&str,id:&str,session:Option<&str>)->Result<String,String>{
+pub(crate) fn authorize(c:&Connection,account:&str,id:&str,session:Option<&str>)->Result<String,String>{
     local_db::require_sync_account(c,account)?;local_auth::require_local_permission(c,"resources.view")?;
     let record=local_resources::read_resources(c)?.into_iter().find(|r|r.id==id).ok_or("Resource unavailable on this PC")?;
     authorize_record(c,account,&record,session)
@@ -192,8 +196,8 @@ fn deny(app: &AppHandle, account: &str, id: &str, session: &str) -> Result<(), S
 // Network waits and synchronous reconciliation/hash work share one bounded copy
 // owner on a blocking worker, leaving the async executor available to UI reads.
 #[tauri::command]
-pub async fn replicate_local_resource(app:AppHandle,expected_account_id:String,expected_session_token:String,resource_id:String,server_token:String)->Result<Value,String>{
-    tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(replicate_owned(app,expected_account_id,expected_session_token,resource_id,server_token))).await.map_err(err)?
+pub async fn replicate_local_resource(app:AppHandle,expected_account_id:String,expected_session_token:String,resource_id:String,server_token:String,restore:Option<bool>)->Result<Value,String>{
+    tauri::async_runtime::spawn_blocking(move || tauri::async_runtime::block_on(replicate_owned(app,expected_account_id,expected_session_token,resource_id,server_token,restore.unwrap_or(false)))).await.map_err(err)?
 }
 async fn replicate_owned(
     app: AppHandle,
@@ -201,15 +205,18 @@ async fn replicate_owned(
     expected_session_token: String,
     resource_id: String,
     server_token: String,
+    restore: bool,
 ) -> Result<Value, String> {
-    if COPYING
-        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
-        .is_err()
+    let _busy = claim_copy_worker()?;
     {
-        return Err("File copy worker busy".into());
+        let c = local_db::open_local_connection(&app)?;
+        schema(&c)?;
+        crate::local_resource_authority::guard(&c,&expected_account_id,&expected_session_token)?;
+        if !restore && copy_opted_out(&c,&expected_account_id,&resource_id)? {
+            return Ok(json!({"state":"released","verified_bytes":0,"size_bytes":null}));
+        }
     }
-    let _busy = CopyGuard;
-    {let mut c=local_db::open_local_connection(&app)?;crate::local_resource_storage::reconcile(&app,&mut c,&expected_account_id,&expected_session_token,false)?;}
+    {let mut c=local_db::open_local_connection(&app)?;crate::local_resource_storage::reconcile(&app,&mut c,&expected_account_id,&expected_session_token)?;}
     uuid::Uuid::parse_str(&resource_id).map_err(err)?;
     let outcome = copy_chunk(
         &app,
@@ -219,6 +226,17 @@ async fn replicate_owned(
         &server_token,
     )
     .await;
+    if restore && outcome.as_ref().is_ok_and(|result| result["state"] == "ready") {
+        let c = local_db::open_local_connection(&app)?;
+        let revision = authorize(&c,&expected_account_id,&resource_id,Some(&expected_session_token))?;
+        if c.execute("DELETE FROM local_resource_copy_opt_out WHERE account_id=?1 AND resource_id=?2
+            AND EXISTS(SELECT 1 FROM local_resource_copies WHERE account_id=?1 AND resource_id=?2 AND revision=?3 AND state='ready')
+            AND EXISTS(SELECT 1 FROM local_session WHERE id=1 AND session_token=?4)",
+            params![expected_account_id,resource_id,revision,expected_session_token]).map_err(err)? == 0
+            && copy_opted_out(&c,&expected_account_id,&resource_id)? {
+            return Err("The resource or session changed during restore.".into());
+        }
+    }
     if let Ok(c) = local_db::open_local_connection(&app) {
         if authorize(
             &c,
@@ -400,6 +418,7 @@ pub(crate) fn readable_record(app:&AppHandle,c:&Connection,account:&str,record:&
     readable_impl(app,c,account,&record.id,Some(record))
 }
 fn readable_impl(app:&AppHandle,c:&Connection,account:&str,id:&str,snapshot:Option<&local_resources::LocalResource>)->Result<(PathBuf,String,u64),String>{
+    if copy_opted_out(c,account,id)? { return Err("This resource is online only.".into()); }
     let revision=match snapshot{Some(record)=>authorize_record(c,account,record,None)?,None=>authorize(c,account,id,None)?};
     let origin=native_authorization::trusted_base().map_err(|e|e.message)?;
     let (hash,mime,size,copy_revision):(String,String,i64,String)=c.query_row("SELECT sha256,mime_type,size_bytes,revision FROM local_resource_copies WHERE account_id=?1 AND resource_id=?2 AND origin=?3 AND state='ready'",params![account,id,origin],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(err)?;
@@ -443,13 +462,61 @@ pub async fn local_resource_copy_status(app:AppHandle,expected_account_id:String
         }
     }).await
 }
+pub(crate) fn copy_opted_out(c:&Connection,account:&str,id:&str)->Result<bool,String>{
+    c.query_row("SELECT EXISTS(SELECT 1 FROM local_resource_copy_opt_out WHERE account_id=?1 AND resource_id=?2)",
+        params![account,id],|row|row.get(0)).map_err(err)
+}
+
+pub(crate) async fn verify_server_copy(
+    client: &reqwest::Client, origin: &str, token: &str, id: &str, hash: &str, size: u64
+) -> Result<bool,String> {
+    let response = client.get(format!("{origin}/resources/{id}/binary-manifest"))
+        .bearer_auth(token).send().await.map_err(err)?;
+    if [403,404,409].contains(&response.status().as_u16()) { return Ok(false); }
+    let response = checked_response(response,200).await?;
+    let manifest: Manifest = serde_json::from_slice(&bounded(response,65536).await?).map_err(err)?;
+    validate(&manifest,id)?;
+    Ok(manifest.sha256 == hash && manifest.size_bytes == size)
+}
+
+#[cfg(test)]
+#[test]
+fn server_copy_verification_requires_matching_size_and_digest() {
+    use std::io::Write;
+    use std::net::TcpListener;
+    let id = "10000000-0000-4000-8000-000000000001";
+    let hash = "a".repeat(64);
+    let body = json!({"protocol":1,"resource_id":id,"size_bytes":12,"sha256":hash,
+        "etag":format!("\"sha256-{hash}\""),"mime_type":"text/plain","chunk_bytes":CHUNK}).to_string();
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}",socket.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream,_) = socket.accept().unwrap();
+            stream.set_read_timeout(Some(std::time::Duration::from_secs(3))).unwrap();
+            let mut request = [0;1024];
+            assert!(stream.read(&mut request).unwrap() > 0);
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",body.len(),body).unwrap();
+        }
+    });
+    tauri::async_runtime::block_on(async {
+        let client=reqwest::Client::builder().no_proxy().timeout(std::time::Duration::from_secs(3)).build().unwrap();
+        assert!(verify_server_copy(&client,&origin,"fixture",id,&hash,12).await.unwrap());
+        assert!(!verify_server_copy(&client,&origin,"fixture",id,&hash,13).await.unwrap());
+    });
+    server.join().unwrap();
+}
+
 fn status_candidate_ids(c:&Connection,account:&str)->Result<std::collections::HashSet<String>,String>{
-    let mut statement=c.prepare("SELECT resource_id FROM local_resource_copies WHERE account_id=?1 UNION SELECT resource_id FROM local_resource_copy_errors WHERE account_id=?1").map_err(err)?;
+    let mut statement=c.prepare("SELECT resource_id FROM local_resource_copies WHERE account_id=?1 UNION SELECT resource_id FROM local_resource_copy_errors WHERE account_id=?1 UNION SELECT resource_id FROM local_resource_copy_opt_out WHERE account_id=?1").map_err(err)?;
     let rows=statement.query_map([account],|row|row.get::<_,String>(0)).map_err(err)?;
     rows.collect::<Result<_,_>>().map_err(err)
 }
 fn copy_status_record(c:&Connection,account:&str,origin:&str,r:&local_resources::LocalResource,available:&mut impl FnMut(&local_resources::LocalResource)->bool)->Result<Option<(String,Value)>,String>{
     if authorize_record(c,account,r,None).is_err(){return Ok(None)}
+    if copy_opted_out(c,account,&r.id)? {
+        return Ok(Some((r.id.clone(),json!({"state":"released","verified_bytes":0,"size_bytes":null}))));
+    }
     let row:Option<(String,i64,i64,Option<String>,String,String)>=c.query_row("SELECT state,verified_bytes,size_bytes,last_error,revision,origin FROM local_resource_copies WHERE account_id=?1 AND resource_id=?2",params![account,r.id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional().map_err(err)?;
     let last_error:Option<String>=c.query_row("SELECT message FROM local_resource_copy_errors WHERE account_id=?1 AND resource_id=?2",params![account,r.id],|r|r.get(0)).optional().map_err(err)?;
     if let Some((state,bytes,size,error,revision,copy_origin))=row{

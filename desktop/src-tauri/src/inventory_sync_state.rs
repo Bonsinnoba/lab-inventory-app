@@ -28,7 +28,7 @@ pub(crate) fn require_base(c:&Connection,account:&str,base:&str)->Result<(),Stri
     local_db::require_sync_account(c,account)?;
     local_auth::require_local_permission(c,"inventory.view")?;
     let current=read(c)?.ok_or("Download inventory before editing")?;
-    if current!=decode(base)?{return Err("Inventory changed while this edit was being prepared. Refresh and try again; nothing was saved.".into())}Ok(())
+    if !local_db::same_renderer_rows(&current, &decode(base)?){return Err("Inventory changed while this edit was being prepared. Refresh and try again; nothing was saved.".into())}Ok(())
 }
 pub(crate) fn pending_items(c:&Connection)->Result<HashSet<String>,String>{
     let mut pending=HashSet::new();

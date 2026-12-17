@@ -1,3 +1,4 @@
+import { DOWNLOAD_QUALITIES } from './download-format.js';
 import { getUserPermissions } from './middleware/permissions.js';
 import { requireResourceEditor } from './middleware/resource-access.js';
 import { writeAuditLog } from './middleware/audit.js';
@@ -19,7 +20,7 @@ export function validateDownloadControl(payload,operation){
   const patch=payload.patch??{};
   if(!patch||typeof patch!=='object'||Array.isArray(patch)||Object.keys(patch).some(k=>!['quality','scheduled_for','priority','status'].includes(k)))fail(400,'INVALID_DOWNLOAD_CONTROL','Invalid download edit');
   if(payload.action!=='edit'&&Object.keys(patch).length)fail(400,'INVALID_DOWNLOAD_CONTROL','Only edit actions accept a patch');
-  if(patch.quality!==undefined&&!['best','1080p','720p','480p'].includes(patch.quality))fail(400,'INVALID_DOWNLOAD_QUALITY','Invalid quality');
+  if(patch.quality!==undefined&&!DOWNLOAD_QUALITIES.includes(patch.quality))fail(400,'INVALID_DOWNLOAD_QUALITY','Invalid quality');
   if(patch.priority!==undefined&&(!Number.isInteger(patch.priority)||patch.priority< -100||patch.priority>100))fail(400,'INVALID_DOWNLOAD_PRIORITY','Invalid priority');
   if(patch.scheduled_for!==undefined&&patch.scheduled_for!==null&&(typeof patch.scheduled_for!=='string'||!Number.isFinite(Date.parse(patch.scheduled_for))))fail(400,'INVALID_DOWNLOAD_SCHEDULE','Invalid schedule');
   if(patch.status!==undefined&&!['queued','scheduled'].includes(patch.status))fail(400,'INVALID_DOWNLOAD_CONTROL','Invalid queue status');

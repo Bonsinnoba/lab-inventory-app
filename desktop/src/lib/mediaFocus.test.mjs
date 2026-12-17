@@ -9,7 +9,7 @@ class Media extends EventTarget{
  play(){this.paused=false;this.dispatchEvent(new Event('play'));return new Promise((resolve,reject)=>this.attempts.push({resolve,reject}));}
  pause(){const changed=!this.paused;this.paused=true;if(changed)this.dispatchEvent(new Event('pause'));}
 }
-function fixture(){const focus=load('./audioFocus.ts').default;const {ResourceMediaFocus}=load('./resourceMediaFocus.ts',()=>({default:focus}));const {FocusedSpeech}=load('./focusedSpeech.ts',()=>({default:focus}));return{focus,ResourceMediaFocus,FocusedSpeech};}
+function fixture(){const focus=load('./audioFocus.ts').default;const {ResourceMediaFocus}=load('./resourceMediaFocus.ts',()=>({default:focus}));const {FocusedSpeech}=load('./focusedSpeech.ts',name=>name==='./speechText'?load('./speechText.ts'):name==='./readerPreferences'?load('./readerPreferences.ts'):{default:focus});return{focus,ResourceMediaFocus,FocusedSpeech};}
 const flush=()=>new Promise(resolve=>setImmediate(resolve));
 test('resource playback suspends music, preserves position through TTS and releases on manual pause',()=>{
  const {focus:f,ResourceMediaFocus}=fixture();const music=f.acquire({type:'music',id:'music'}),m=new Media(),c=new ResourceMediaFocus(m,f);
@@ -55,4 +55,12 @@ test('microphone cancels running TTS and account reset prevents queued speech',(
 test('speech waits for exclusive microphone then supports scoped pause/resume and error release',()=>{
  const {focus:f,synth,make,utterances}=speechFixture(),mic=f.acquire({type:'microphone',id:'mic'}),c=make();c.speak('queued');assert.equal(synth.spoken.length,0);
  f.release(mic);assert.equal(synth.spoken.length,1);c.pause();assert.equal(synth.paused,1);c.resume();assert.equal(synth.paused,0);utterances[0].onerror();assert.equal(f.getCurrentOwner(),null);c.dispose();
+});
+
+test('deferred speech starts with visible first words and cancelled starts never speak',()=>{
+ const {focus,FocusedSpeech}=fixture(),jobs=[],spoken=[],synth={paused:true,getVoices:()=>[],resume(){this.paused=false;},pause(){this.paused=true;},cancel(){},speak(u){spoken.push(u.text);}};
+ const reader=new FocusedSpeech(()=>{},synth,text=>({text}),focus,work=>{const job={work,cancelled:false};jobs.push(job);return()=>{job.cancelled=true;};});
+ reader.speak('# First **words**');reader.speak('## Next *words*');
+ for(const job of jobs)if(!job.cancelled)job.work();assert.deepEqual(spoken,['Next words']);assert.equal(synth.paused,false);
+ reader.speak('Stopped before dispatch');reader.stop();for(const job of jobs.slice(2))if(!job.cancelled)job.work();assert.equal(spoken.length,1);reader.dispose();
 });

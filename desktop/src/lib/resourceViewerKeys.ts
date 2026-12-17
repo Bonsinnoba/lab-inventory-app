@@ -5,7 +5,8 @@ export function resourceViewerArrow(event:ArrowEvent,pdfPages:number,hasFolderSc
   const direction=event.key==='ArrowLeft'?-1:1;
   if(event.shiftKey)return {scope:'resource',direction};
   if(pdfPages>0)return {scope:'page',direction};
-  return hasFolderScope&&!isPdf?{scope:'folder',direction}:null;
+  if(isPdf)return null;
+  return {scope:hasFolderScope?'folder':'resource',direction};
 }
 /** Inner files use their folder's position when leaving for the outer collection. */
 export function stepViewerCollection(id:string,direction:1|-1,ids:string[],anchor:string|null=null):string|null {

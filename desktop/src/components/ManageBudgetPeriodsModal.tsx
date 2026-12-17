@@ -1,3 +1,4 @@
+import { formatCedis } from '../lib/currency';
 import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import { getBudgetPeriods, createBudgetPeriod, updateBudgetPeriod, deleteBudgetPeriod, BudgetPeriod } from '../api/budget-periods';
 import { useState } from 'react';
@@ -113,7 +114,7 @@ export default function ManageBudgetPeriodsModal({ onClose }: ManageBudgetPeriod
               />
             </div>
             <div>
-              <label className="block text-sm text-text-secondary mb-1">Total Budget</label>
+              <label className="block text-sm text-text-secondary mb-1">Total Budget (GH₵)</label>
               <input
                 type="number"
                 step="0.01"
@@ -171,7 +172,7 @@ export default function ManageBudgetPeriodsModal({ onClose }: ManageBudgetPeriod
                     ) : 'No dates set'}
                   </div>
                   {period.total_budget && (
-                    <div className="text-xs text-text-secondary">Budget: ${Number(period.total_budget).toFixed(2)}</div>
+                    <div className="text-xs text-text-secondary">Budget: {formatCedis(period.total_budget)}</div>
                   )}
                 </div>
                 <div className="flex gap-2">

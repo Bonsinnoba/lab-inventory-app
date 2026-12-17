@@ -5,11 +5,32 @@ use crate::{local_db,local_auth,local_resources,local_resource_uploads};
 use sha2::{Digest,Sha256};
 fn err(e:impl std::fmt::Display)->String{e.to_string()}
 pub(crate) fn filename(value:&str)->String{
- let value:String=value.chars().map(|c|if c.is_control()||"<>:\"/\\|?*".contains(c){'_'}else{c}).take(180).collect();
+ filename_with_limit(value,180)
+}
+fn filename_with_limit(value:&str,limit:usize)->String{
+ let value:String=value.chars().map(|c|if c.is_control()||"<>:\"/\\|?*".contains(c){'_'}else{c}).take(limit).collect();
  let value=value.trim().trim_end_matches(['.',' ']);
  if value.is_empty(){return "resource".into()}
  let base=value.split('.').next().unwrap_or("").to_ascii_uppercase();
  if ["CON","PRN","AUX","NUL","COM1","COM2","COM3","COM4","COM5","COM6","COM7","COM8","COM9","LPT1","LPT2","LPT3","LPT4","LPT5","LPT6","LPT7","LPT8","LPT9"].contains(&base.as_str()){format!("_{value}")}else{value.into()}
+}
+fn media_export_name(title:&str,media_filename:Option<&str>,mime:Option<&str>)->String{
+ let extension=media_filename.and_then(|name|Path::new(name).extension()).and_then(|ext|ext.to_str()).map(str::to_ascii_lowercase);
+ let extension=match extension.as_deref(){
+  Some(ext @ ("mp4"|"m4v"|"mov"|"webm"|"mkv"|"avi"|"ogv"|"3gp"|"mp3"))=>ext,
+  _=>match mime.and_then(|value|value.split(';').next()).map(str::trim){
+   Some("video/mp4")=>"mp4", Some("video/x-m4v")=>"m4v", Some("video/quicktime")=>"mov",
+   Some("video/webm")=>"webm", Some("video/x-matroska")=>"mkv", Some("video/x-msvideo")=>"avi",
+   Some("video/ogg")=>"ogv", Some("video/3gpp")=>"3gp", Some("audio/mpeg")=>"mp3",
+   _=>return filename(media_filename.filter(|name|!name.trim().is_empty()).unwrap_or(title)),
+  },
+ };
+ let title=title.trim();
+ let title=if let Some((stem,suffix))=title.rsplit_once('.'){
+  if suffix.eq_ignore_ascii_case(extension){stem}else{title}
+ }else{title};
+ let stem=filename_with_limit(title,179-extension.len());
+ format!("{stem}.{extension}")
 }
 struct PartialFile{path:Option<PathBuf>,file:Option<File>}
 impl Drop for PartialFile{fn drop(&mut self){drop(self.file.take());if let Some(path)=&self.path{let _=fs::remove_file(path);}}}
@@ -64,7 +85,11 @@ pub async fn export_local_resource_file(app:AppHandle,expected_account_id:String
   let id=uuid::Uuid::parse_str(&resource_id).map_err(err)?.to_string();let c=local_db::open_local_connection(&app)?;
   let pinned=source(&app,&c,&expected_account_id,&expected_session_token,&id)?;
   let record=local_resources::read_resources(&c)?.into_iter().find(|r|r.id==id).ok_or("Resource unavailable")?;
-  let name=filename(record.original_filename.as_deref().unwrap_or(&record.name));
+  let name=if record.kind=="link"{
+   media_export_name(&record.name,record.local_media_filename.as_deref(),record.local_media_mime_type.as_deref())
+  }else{
+   filename(record.original_filename.as_deref().unwrap_or(&record.name))
+  };
   // The destination comes exclusively from this native dialog, never an IPC path.
   let Some(target)=tauri::api::dialog::blocking::FileDialogBuilder::new().set_file_name(&name).save_file()else{return Ok(false)};
   let managed=tauri::api::path::app_data_dir(&app.config()).ok_or("Missing app data directory")?;
@@ -90,4 +115,13 @@ pub async fn export_local_resource_file(app:AppHandle,expected_account_id:String
   fs::remove_file(&target).unwrap();fs::create_dir(&target).unwrap();let digest=local_resource_uploads::hash_file(&source).unwrap();assert!(copy_atomic(&source,&target,fs::metadata(&source).unwrap().len(),&digest,||Ok(())).is_err());assert!(target.is_dir());assert_eq!(fs::read_dir(&fixture.0).unwrap().count(),2);fs::remove_dir(target).unwrap();
  }
  #[test]fn export_names_are_safe_native_dialog_defaults(){assert_eq!(filename("../CON.pdf"),".._CON.pdf");assert_eq!(filename("CON.pdf"),"_CON.pdf");assert_eq!(filename(".. "),"resource");assert_eq!(filename("file?.pdf"),"file_.pdf");}
+ #[test]fn downloaded_video_names_keep_the_container_extension(){
+  assert_eq!(media_export_name("4.9K views: Demo",Some("download.mp4"),None),"4.9K views_ Demo.mp4");
+  assert_eq!(media_export_name("Demo.MP4",Some("download.mp4"),None),"Demo.mp4");
+  assert_eq!(media_export_name("Demo",None,Some("video/webm")),"Demo.webm");
+  assert_eq!(media_export_name("Demo mix",Some("worker-output.mp3"),Some("audio/mpeg")),"Demo mix.mp3");
+  assert_eq!(media_export_name("Demo",Some("download.mov"),Some("video/mp4")),"Demo.mov");
+  let name=media_export_name(&"a".repeat(200),Some("download.mp4"),None);
+  assert_eq!(name.len(),180);assert!(name.ends_with(".mp4"));
+ }
 }

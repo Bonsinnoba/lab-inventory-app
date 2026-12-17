@@ -13,7 +13,8 @@
     "tauri": "tauri",
     "tauri:build": "tauri build",
     "tauri:build:preview": "node scripts/build-preview.mjs",
-    "tauri:build:personal": "node scripts/build-personal.mjs"
+    "tauri:build:personal": "node scripts/build-personal.mjs",
+    "tauri:build:remote-pilot": "node scripts/build-remote-pilot.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.0.0",
@@ -31,6 +32,7 @@
     "clsx": "^2.1.1",
     "lucide-react": "^0.263.1",
     "music-metadata": "^12.0.0",
+    "pdf-lib": "1.17.1",
     "qrcode.react": "^4.2.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",

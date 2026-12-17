@@ -4,13 +4,14 @@ import FocusedResourceMedia from './FocusedResourceMedia';
 
 function inline(text:string,onResource:(id:string)=>void,depth=0):ReactNode {
   if(depth>8)return text;
-  const pattern=/(!?\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^\s)]+))\)|`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|<u>([^\n]*?)<\/u>|\*([^*\n]+)\*)/g;
+  const pattern=/(!?\[([^\]\n]*)\]\((?:<([^>\n]+)>|([^\s)]+))\)|`([^`\n]+)`|\*\*([^*\n]+)\*\*|~~([^~\n]+)~~|<u>([^\n]*?)<\/u>|\*([^*\n]+)\*|<(mark|sup|sub)>([^\n]*?)<\/\10>)/g;
   const out:ReactNode[]=[];let cursor=0;let m:RegExpExecArray|null;
   while((m=pattern.exec(text))){out.push(text.slice(cursor,m.index));const token=m[0],url=m[3]||m[4];let node:ReactNode=token;
     if(url){const resource=/^labos-resource:([\w-]{1,100})$/.exec(url);const safe=safeNoteUrl(url);
       if(resource)node=<button type="button" className="text-accent underline" onClick={()=>onResource(resource[1])}>{m[2]}</button>;
       else if(safe)node=token.startsWith('!')?<figure><img src={safe} alt={m[2]} loading="lazy" referrerPolicy="no-referrer"/><figcaption>{m[2]}</figcaption></figure>:m[2].startsWith('video: ')?<figure><FocusedResourceMedia kind="video" src={safe}/><figcaption>{m[2].slice(7)}</figcaption></figure>:<a href={safe} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{m[2]}</a>;
     }else if(m[5])node=<code>{m[5]}</code>;else if(m[6])node=<strong>{inline(m[6],onResource,depth+1)}</strong>;else if(m[7])node=<s>{inline(m[7],onResource,depth+1)}</s>;else if(m[8]!==undefined)node=<u>{inline(m[8],onResource,depth+1)}</u>;else if(m[9])node=<em>{inline(m[9],onResource,depth+1)}</em>;
+    else if(m[10]){const Tag=m[10] as 'mark'|'sup'|'sub';node=<Tag>{inline(m[11],onResource,depth+1)}</Tag>;}
     out.push(<Fragment key={m.index}>{node}</Fragment>);cursor=pattern.lastIndex;
   }out.push(text.slice(cursor));return out;
 }

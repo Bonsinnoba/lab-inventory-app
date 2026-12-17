@@ -1,19 +1,14 @@
+import DeviceCopyStorage from './DeviceCopyStorage';
 import {useState} from 'react';
 import {invoke} from '@tauri-apps/api/tauri';
 import {captureAccountSession,isAccountSessionCurrent} from '../api/auth';
 import {isTauriRuntime} from '../lib/runtime';
 type Row={change_id:string;resource_id:string;operation:string;name:string;pending:boolean;exportable:boolean;legacy_unverified:boolean};
-type Storage={quota_bytes:number;allocated_bytes:number;reclaimed_bytes:number;preserved:number;pending_protected:boolean;scope:string};
 export default function ResourceRecoveryPanel(){
- const [rows,setRows]=useState<Row[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[truncated,setTruncated]=useState(false),[storage,setStorage]=useState<Storage|null>(null),[quota,setQuota]=useState('0'),[details,setDetails]=useState<Record<string,string>>({});
+ const [rows,setRows]=useState<Row[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[truncated,setTruncated]=useState(false),[details,setDetails]=useState<Record<string,string>>({});
  if(!isTauriRuntime())return null;
  const load=async()=>{const owner=captureAccountSession();if(!owner)return;setBusy(true);setError('');try{
   const result=await invoke<{records:Row[];truncated:boolean}>('list_local_resource_recovery',{expectedAccountId:owner.accountId});if(!isAccountSessionCurrent(owner))return;setRows(result.records);setTruncated(result.truncated);setLoaded(true);
- }catch(e){if(isAccountSessionCurrent(owner))setError(String(e))}finally{if(isAccountSessionCurrent(owner))setBusy(false)}};
- const storageAction=async(reclaim:boolean,save=false)=>{const owner=captureAccountSession();if(!owner)return;setBusy(true);setError('');try{
-  const amount=Number(quota);if(save&&(!Number.isFinite(amount)||amount<0||amount>1024))throw Error('Enter 0–1024 GiB; zero means unlimited');
-  const token=await invoke<string>('local_authorization_guard',{expectedAccountId:owner.accountId});if(!isAccountSessionCurrent(owner))return;
-  const result=await invoke<Storage>('manage_local_resource_storage',{expectedAccountId:owner.accountId,expectedSessionToken:token,reclaim,quotaBytes:save?Math.floor(amount*1024**3):null});if(!isAccountSessionCurrent(owner))return;setStorage(result);setQuota(String(result.quota_bytes/1024**3));
  }catch(e){if(isAccountSessionCurrent(owner))setError(String(e))}finally{if(isAccountSessionCurrent(owner))setBusy(false)}};
  const reviewDetails=async(row:Row)=>{const owner=captureAccountSession();if(!owner)return;setBusy(true);setError('');try{
   const token=await invoke<string>('local_authorization_guard',{expectedAccountId:owner.accountId});if(!isAccountSessionCurrent(owner))return;
@@ -32,8 +27,7 @@ export default function ResourceRecoveryPanel(){
   {loaded&&!rows.length&&<p>No pending or archived resource intentions for this account.</p>}
   <div className="max-h-48 overflow-y-auto space-y-2">{rows.map(row=><div key={row.change_id} className="border border-border rounded p-2"><div className="truncate" title={row.name}>{row.name}</div><p>{row.operation} · {row.pending?'Pending':'Preserved after review'} · {row.change_id.slice(0,8)}</p><button disabled={busy} onClick={()=>void reviewDetails(row)} className="block text-accent disabled:opacity-40">Review saved details</button>{details[row.change_id]&&<p className="whitespace-pre-wrap break-words mt-1">{details[row.change_id]}</p>}{row.exportable?<button disabled={busy} onClick={()=>void exportVersion(row)} className="text-accent disabled:opacity-40">Export this saved version</button>:<p>{row.legacy_unverified?'Legacy provenance unverified; retain owner recovery package.':'Metadata intention retained; no file bytes attached.'}</p>}</div>)}</div>
   {truncated&&<p>Showing the latest 500 intentions. An owner recovery package preserves the complete history.</p>}
-  <button disabled={busy} onClick={()=>void storageAction(false)} className="border border-border rounded px-2 py-1">Inspect device copies</button>
-  {storage&&<div className="space-y-2"><p>Allocated current copies: {(storage.allocated_bytes/1024**3).toFixed(2)} GiB. Reclaimed: {(storage.reclaimed_bytes/1024**2).toFixed(1)} MiB.</p><p>{storage.scope}</p>{storage.pending_protected&&<p>Pending resource work protects all retained copies.</p>}<label>Current-copy quota (GiB, 0 = unlimited)<input type="number" min="0" max="1024" value={quota} onChange={e=>setQuota(e.target.value)} className="w-full bg-surface border border-border rounded p-1"/></label><div className="flex gap-2"><button disabled={busy} onClick={()=>void storageAction(false,true)} className="border border-border px-2 py-1 rounded">Save quota</button><button disabled={busy} onClick={()=>void storageAction(true)} className="border border-border px-2 py-1 rounded">Reclaim eligible derived copies</button></div><p>Quota pauses new replication; it never evicts authored or recoverable work. Partial and unknown files are retained.</p></div>}
+  <DeviceCopyStorage key={captureAccountSession()?.generation}/>
   {error&&<p role="alert" className="text-status-danger break-words">{error}</p>}
  </div></details>;
 }

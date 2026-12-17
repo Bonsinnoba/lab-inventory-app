@@ -19,6 +19,9 @@
       "dialog": {
         "all": false,
         "save": true
+      },
+      "window": {
+        "setTitle": true
       }
     },
     "systemTray": {
@@ -28,7 +31,7 @@
       "active": true,
       "targets": "all",
       "resources": [
-        "runtime/docx-d315a460-6320-49df-8673-9c6980c06d36/"
+        "runtime/docx-4df36ca8-647a-43c5-891f-1cb87cf744b2/"
       ],
       "identifier": "com.lab-inventory.app",
       "icon": [

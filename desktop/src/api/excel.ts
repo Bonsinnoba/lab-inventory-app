@@ -6,6 +6,7 @@ import { writeInventoryHttp } from './inventory-http';
 import { invoke } from '@tauri-apps/api/tauri';
 import { isTauriRuntime } from '../lib/runtime';
 import {localWorkbookTemplate,localWorkbookExport} from './local-workbooks';
+import { ensureItemSku } from './item-sku';
 
 export type InventoryImportPreview = {
   plan_id?: string;
@@ -51,14 +52,18 @@ const importPlans=new WeakMap<File,ImportPlan>();
 export function prepareInventoryImport(rows:Array<Record<string,unknown>>,local:Item[],accountId:string):ImportPlan{
   if(!rows.length||rows.length>500)throw new Error('Import 1–500 inventory rows at a time');
   const bases:Array<{id:string;version:number}>=[];
-  const planned=rows.map(row=>{
+  const planned=rows.map<ImportPlan['rows'][number]>(row=>{
     const operation=row.id?'update':'create';
     const id=row.id?String(row.id):crypto.randomUUID();
     const existing=local.find(item=>item.id===id);
     const version=operation==='create'?0:existing?.sync_version;
     if(!Number.isSafeInteger(version)||(operation==='update'&&(version??0)<1))throw new Error('Refresh inventory before reviewing this import');
     bases.push({id,version:version!});
-    return {operation,record:{...row,id}} as ImportPlan['rows'][number];
+    const suppliedSku = typeof row.sku === 'string' ? row.sku.trim() : '';
+    const sku = operation === 'create'
+      ? ensureItemSku(suppliedSku, String(row.name ?? ''), String(row.type ?? ''))
+      : suppliedSku || existing?.sku || null;
+    return {operation,record:{...row,id,sku}};
   });
   return{id:crypto.randomUUID(),accountId,base:JSON.stringify(local),rows:planned,bases};
 }

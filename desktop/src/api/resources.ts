@@ -167,22 +167,74 @@ export async function getResourcePreviewText(id:string):Promise<string>{
 export async function getResourceAccessUrl(id: string, forceDownload = false): Promise<string> { if(isTauriRuntime()){const local=localFileUrl(id);if(!local)throw new Error('A verified file copy is not available on this PC yet');return local;} const response = await apiFetch(`/resources/${id}/access-url`); if (!response.ok) throw new Error('Failed to create resource access URL'); const body = await response.json(); return `${body.url}${forceDownload ? (body.url.includes('?') ? '&' : '?') + 'download=true' : ''}`; }
 export async function getResourceText(id: string, expectedRevision?:string): Promise<string> { if(isTauriRuntime())return localEditorCommand<string>('read_local_resource_markdown',id,{expectedRevision}); const response = await apiFetch(`/resource-editor/${id}/content`); if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Failed to read resource content')); return response.text(); }
 export async function saveResourceText(id: string, content: string, expectedRevision?:string): Promise<Resource> { if(isTauriRuntime()){if(!expectedRevision)throw new Error('Reopen the editor to verify the document revision');return localEditorCommand<Resource>('save_local_resource_markdown',id,{content,expectedRevision});} const response = await apiFetch(`/resource-editor/${id}/content`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ content }) }); if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Failed to save resource content')); return response.json(); }
-export async function getDocxHtml(id: string, expectedRevision?:string): Promise<{ html: string; messages: Array<{ type?: string; message?: string }> }> { if(isTauriRuntime())return localEditorCommand('read_local_docx',id,{expectedRevision}); const response = await apiFetch(`/resource-editor/${id}/docx`); if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Failed to open DOCX')); return response.json(); }
+type DocxPreview = {html:string;messages:Array<{type?:string;message?:string}>};
+const docxInFlight = new Map<string, Promise<DocxPreview>>();
+export const VERIFIED_WORD_COPY_UNAVAILABLE = 'A verified Word file copy is not available on this PC.';
+
+export async function getDocxHtml(id:string, expectedRevision?:string):Promise<DocxPreview> {
+  const session=captureAccountSession();
+  if(!session||!isAccountSessionCurrent(session))throw new Error('Sign in before opening this Word document.');
+  const key=JSON.stringify([session.accountId,session.generation,id,expectedRevision]);
+  const existing=docxInFlight.get(key);
+  if(existing)return existing;
+  const request=(async()=>{
+    try{
+      if(isTauriRuntime())return await localEditorCommand<DocxPreview>('read_local_docx',id,{expectedRevision});
+      const query=expectedRevision?'?'+new URLSearchParams({revision:expectedRevision}):'';
+      const response=await apiFetch(`/resource-editor/${id}/docx${query}`);
+      if(!response.ok)throw new Error(await getApiErrorMessage(response,'Failed to open Word document.'));
+      const result:DocxPreview=await response.json();
+      requireResourceReadSession(session);
+      return result;
+    }catch(error){
+      if(error instanceof Error)throw error;
+      const message=typeof error==='string'?error:
+        error&&typeof error==='object'&&'message' in error&&typeof error.message==='string'?error.message:'';
+      throw new Error(message.trim()||'Unable to open Word document.');
+    }
+  })();
+  docxInFlight.set(key,request);
+  try{return await request;}
+  finally{if(docxInFlight.get(key)===request)docxInFlight.delete(key);}
+}
 export async function saveDocxCopy(id: string, html: string, expectedRevision?:string, requestId?:string): Promise<Resource> { if(isTauriRuntime()){if(!expectedRevision||!requestId)throw new Error('Reopen the editor to verify the document revision and save request');return localEditorCommand<Resource>('save_local_docx_copy',id,{html,expectedRevision,requestId});} const response = await apiFetch(`/resource-editor/${id}/docx-copy`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ html }) }); if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Failed to save DOCX copy')); return response.json(); }
 export async function createPdfEditCopy(id: string): Promise<Resource> { if(isTauriRuntime())return localEditorCommand<Resource>('create_local_pdf_edit_copy',id); const response = await apiFetch(`/resource-editor/${id}/pdf-copy`, { method: 'POST' }); if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Failed to create PDF edit copy')); return response.json(); }
-export async function replaceResourceFile(id: string, file: File, expectedRevision?:string,onProgress?:(n:number)=>void): Promise<Resource> { if(isTauriRuntime())return stagePdfReplacement(id,file,expectedRevision||'',onProgress); const formData = new FormData(); formData.append('file', file); const response = await apiFetch(`/resource-editor/${id}/file`, { method: 'PUT', body: formData }); if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Failed to replace resource file')); return response.json(); }
+export async function replaceResourceFile(id: string, file: File, expectedRevision?:string,onProgress?:(n:number)=>void): Promise<Resource> { if(isTauriRuntime())return stagePdfReplacement(id,file,expectedRevision||'',onProgress); const formData = new FormData(); formData.append('file', file); if(expectedRevision)formData.append('expected_revision',expectedRevision); const response = await apiFetch(`/resource-editor/${id}/file`, { method: 'PUT', body: formData }); if (!response.ok) throw new Error(await getApiErrorMessage(response, 'Failed to replace resource file')); return response.json(); }
+
+export async function saveDocxEdit(id:string, html:string, expectedRevision:string):Promise<Resource> {
+  if(!expectedRevision)throw new Error('Reopen the editor to verify the document revision');
+  if(isTauriRuntime())return localEditorCommand('save_local_docx_edit',id,{html,expectedRevision});
+  const response=await apiFetch(`/resource-editor/${id}/docx`,{
+    method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({html,expected_revision:expectedRevision}),
+  });
+  if(!response.ok)throw new Error(await getApiErrorMessage(response,'Failed to save Word document'));
+  return response.json();
+}
+
+export async function createDocxDocument(filename:string, html:string):Promise<Resource> {
+  if(isTauriRuntime())return localEditorCommand('create_local_docx',undefined,{filename,html});
+  const session=captureAccountSession();
+  if(!session)throw new Error('Sign in to create a document');
+  const response=await apiFetch('/resources/docx-build',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({html}),
+  });
+  if(!response.ok)throw new Error(await getApiErrorMessage(response,'Failed to build Word document'));
+  const blob=await response.blob();
+  if(!isAccountSessionCurrent(session))throw new Error('Account changed while creating the document');
+  return uploadFile(new File([blob],filename,{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}),{});
+}
 
 export async function openLocalPresentation(id:string):Promise<void>{
   return localEditorCommand<void>('open_local_presentation',id);
 }
 
-async function localEditorCommand<T>(command:string,id:string,args:Record<string,unknown>={}):Promise<T>{
+async function localEditorCommand<T>(command:string,id:string|undefined,args:Record<string,unknown>={}):Promise<T>{
   const session=captureAccountSession();
   if(!session||!isAccountSessionCurrent(session))throw new Error('Sign in before opening resource editors');
   const expectedSessionToken=await localInvoke<string>('local_authorization_guard',{expectedAccountId:session.accountId});
   if(!isAccountSessionCurrent(session))throw new Error('Account changed while opening resource editor');
   const result=await localInvoke<T>(command,{...args,expectedAccountId:session.accountId,expectedSessionToken,resourceId:id});
-  if(['create_local_pdf_edit_copy','save_local_resource_markdown','save_local_docx_copy'].includes(command)&&isAccountSessionCurrent(session))await refreshLocalFileAccess().catch(()=>undefined);
+  if(['create_local_pdf_edit_copy','save_local_resource_markdown','save_local_docx_copy','save_local_docx_edit','create_local_docx'].includes(command)&&isAccountSessionCurrent(session))await refreshLocalFileAccess().catch(()=>undefined);
   if(!isAccountSessionCurrent(session))throw new Error('Account changed while opening resource editor');
   return result;
 }

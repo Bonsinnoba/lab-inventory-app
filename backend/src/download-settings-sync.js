@@ -1,3 +1,4 @@
+import { DOWNLOAD_QUALITIES } from './download-format.js';
 import { getUserPermissions } from './middleware/permissions.js';
 import { writeAuditLog } from './middleware/audit.js';
 function fail(status,code,message){throw Object.assign(new Error(message),{status,code});}
@@ -10,7 +11,7 @@ export function validateDownloadSettings(patch){
   for(const key of Object.keys(patch))if(!settingFields.includes(key))fail(400,'INVALID_DOWNLOAD_SETTINGS',`Unknown setting: ${key}`);
   for(const [key,value] of Object.entries(patch)){
     const valid=key==='enabled'?typeof value==='boolean':key==='mode'?['manual','scheduled','always'].includes(value):
-      key==='default_quality'?['best','1080p','720p','480p'].includes(value):
+      key==='default_quality'?DOWNLOAD_QUALITIES.includes(value):
       ['window_start','window_end'].includes(key)?typeof value==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(value):
       Number.isInteger(value)&&value>=(key==='max_retries'?0:1)&&value<=(key==='max_retries'?4:3);
     if(!valid)fail(400,'INVALID_DOWNLOAD_SETTINGS',`Invalid ${key}`);

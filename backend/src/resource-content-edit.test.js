@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {validateMarkdownEdit,validateContentEdit,validatePdfHeader,predecessorRevision,assertEditRevision} from './resource-content-edit.js';
+import {validateMarkdownEdit,validateContentEdit,validatePdfHeader,validateDocumentHeader,predecessorRevision,assertEditRevision} from './resource-content-edit.js';
 const source={id:'document',kind:'file',file_type:'text',original_filename:'notes.MD'};
 const record={id:'document',kind:'file',size_bytes:10};
 const edit={protocol:1,expected_updated_at:'2026-10-12T09:00:00.000Z',previous_change_id:null};
@@ -34,6 +34,16 @@ test('PDF replacement requires the existing PDF identity and explicit format',()
 test('PDF signature checks are byte-exact, not extension/MIME or masked ASCII checks',()=>{
   validatePdfHeader(Buffer.from('%PDF-'));
   for(const header of [Buffer.from('hello'),Buffer.from('%PDF'),Buffer.from([0xa5,0xd0,0xc4,0xc6,0xad]),'%PDF-'])assert.throws(()=>validatePdfHeader(header),e=>e.code==='RESOURCE_EDIT_ENCODING');
+});
+test('Word edits require the original DOCX type, a revision and bounded package bytes',()=>{
+  const word={...source,file_type:'document',original_filename:'Worksheet.DOCX'};
+  const revision={...edit,format:'docx'};
+  assert.equal(validateContentEdit(word,record,revision),'docx');
+  assert.throws(()=>validateContentEdit({...word,original_filename:'legacy.doc'},record,revision),e=>e.code==='INVALID_RESOURCE_EDIT');
+  assert.throws(()=>validateContentEdit(word,{...record,size_bytes:16*1024*1024+1},revision),e=>e.status===413);
+  assert.throws(()=>validateContentEdit(word,record,{...revision,expected_updated_at:undefined}),e=>e.code==='INVALID_RESOURCE_EDIT');
+  validateDocumentHeader('docx',Buffer.from([80,75,3,4,20]));
+  assert.throws(()=>validateDocumentHeader('docx',Buffer.from('%PDF-')),e=>e.code==='RESOURCE_EDIT_ENCODING');
 });
 
 test('offline edits can follow their own pending file creation, copy or prior edit',()=>{

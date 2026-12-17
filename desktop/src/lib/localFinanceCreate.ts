@@ -1,0 +1,2 @@
+/** IDs are allocated before native projection/outbox creation, never by HTTP. */
+export function localFinanceCreate(value:Record<string,unknown>){const now=new Date().toISOString();const clean={...value};for(const field of ['item_id','project_id','funding_source_id','budget_period_id'])if(clean[field]==='')clean[field]=null;return {...clean,id:value.id||crypto.randomUUID(),created_at:value.created_at||now,updated_at:now};}

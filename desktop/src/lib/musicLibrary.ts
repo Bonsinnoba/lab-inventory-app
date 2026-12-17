@@ -227,13 +227,15 @@ export async function updateMusicArtwork(id:string,artwork?:Blob):Promise<boolea
     });
 }
 /** Digest lookup and insert share a transaction, so concurrent imports cannot add the same bytes twice. */
-export async function insertMusic(track: StoredMusicTrack): Promise<boolean> {
+export async function insertMusic(track: StoredMusicTrack, check?: () => void): Promise<boolean> {
     const db = await openMusicDb();
     return new Promise((resolve, reject) => {
         const tx = db.transaction('tracks', 'readwrite'), store = tx.objectStore('tracks');
         let inserted = false;
         const lookup = store.index('contentId').getKey(track.contentId!);
-        lookup.onsuccess = () => { if (lookup.result === undefined) {
+        lookup.onsuccess = () => {
+            try { check?.(); } catch (error) { reject(error); tx.abort(); return; }
+            if (lookup.result === undefined) {
             store.add(track);
             inserted = true;
         } };

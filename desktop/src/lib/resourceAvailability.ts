@@ -8,8 +8,10 @@ export function withResourceAvailability(metadata:Resource[],verified?:Resource[
     const proof=byId.get(row.id);
     const matches=proof&&proof.kind===row.kind&&proof.updated_at===row.updated_at&&
       proof.local_media_filename===row.local_media_filename&&proof.local_media_downloaded_at===row.local_media_downloaded_at;
-    return {...row,local_file_available:matches?!!proof.local_file_available:false,
+    // A release is a device preference, so it survives a newer server revision.
+    const released=proof?.local_copy?.state==='released';
+    return {...row,local_file_available:!released&&matches?!!proof.local_file_available:false,
       local_file_pending:matches?!!proof.local_file_pending:false,
-      local_copy:matches?proof.local_copy:undefined};
+      local_copy:matches||released?proof?.local_copy:undefined};
   });
 }

@@ -14,7 +14,7 @@ function render({schedule='',current=true,quality='720p'}={}){
     if(p==='react/jsx-runtime')return{jsx,jsxs:jsx};
     if(p==='@tanstack/react-query')return{useMutation:options=>{mutation=options;return{mutate:()=>{},isPending:false,isError:false,isSuccess:false};},useQueryClient:()=>({invalidateQueries:async key=>calls.push(['invalidate',key])})};
     if(p==='../api/auth')return{captureAccountSession:()=>({accountId:'a'}),isAccountSessionCurrent:()=>current};
-    if(p==='../api/mediaDownloads')return{queueVideoDownload:async(...args)=>{calls.push(['enqueue',...args]);return{id:'job',quality,scheduled_for:args[2],sync_state:'pending_sync'};}};
+    if(p==='../api/mediaDownloads')return{downloadQualities:['720p','audio'],downloadQualityLabel:q=>q==='audio'?'Audio only (MP3)':q,queueVideoDownload:async(...args)=>{calls.push(['enqueue',...args]);return{id:'job',quality,scheduled_for:args[2],sync_state:'pending_sync'};}};
     if(p==='../contexts/ToastContext')return{useToast:()=>({showToast:value=>toasts.push(value)})};
     if(p==='../api/download-presentation')return{downloadFailureMessage:()=>''};
     if(p==='lucide-react')return{CalendarClock:'calendar'};
@@ -25,6 +25,10 @@ function render({schedule='',current=true,quality='720p'}={}){
   return{tree,calls,toasts,mutation};
 }
 test('rendering an automatically listed link never enqueues it',()=>{const c=render();assert.equal(c.calls.length,0);assert.ok(JSON.stringify(c.tree).includes('Awaiting schedule'));});
+test('audio-only selection queues the same saved media link in audio format',async()=>{
+  const c=render({quality:'audio'});assert.match(JSON.stringify(c.tree),/Audio only/);
+  await c.mutation.mutationFn();assert.deepEqual(c.calls[0],['enqueue','existing-resource','audio',undefined]);
+});
 test('scheduling uses the existing resource identity and selected time, then refreshes downloads',async()=>{
   const c=render({schedule:'2099-12-10T12:00',quality:'480p'});
   const job=await c.mutation.mutationFn();assert.deepEqual(c.calls[0],['enqueue','existing-resource','480p',new Date('2099-12-10T12:00').toISOString()]);

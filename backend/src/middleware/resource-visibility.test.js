@@ -38,7 +38,7 @@ test('restricted resources have server-side scope and grant administration route
 
 test('resource metadata facets use the same effective access as resource reads', () => {
   assert.match(routes, /async function visibleResourceFacetRows\(user\)/);
-  assert.match(routes, /getResourceAccess\(row\.id, user\)/);
+  assert.match(routes, /readableResourceRows\(result\.rows,user\)/);
   assert.match(routes, /router\.get\('\/meta\/tags'[\s\S]*?visibleResourceFacetRows\(req\.user\)/);
   assert.match(routes, /router\.get\('\/meta\/categories'[\s\S]*?visibleResourceFacetRows\(req\.user\)/);
 });

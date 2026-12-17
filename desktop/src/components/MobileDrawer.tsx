@@ -1,4 +1,4 @@
-import { Box, DollarSign, FileText, Folder, Layers, LogOut, Settings, X, LayoutDashboard, ScanLine, Search, Bot, User, FileBarChart, BellRing } from 'lucide-react';
+import { Box, DollarSign, FileText, Folder, Layers, LogOut, Settings, X, LayoutDashboard, ScanLine, Search, Bot, User, FileBarChart, BellRing, HelpCircle } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { useTheme } from '../contexts/ThemeContext';
 import { useEffect, useState } from 'react';
@@ -60,6 +60,7 @@ export default function MobileDrawer({ open, onClose, user, onLogout }: Props) {
           <div className="mobile-drawer-actions">
             <button onClick={() => setMode(theme.mode === 'light' ? 'dark' : 'light')}>{theme.mode === 'light' ? 'Dark mode' : 'Light mode'}</button>
             <Link to="/settings" onClick={onClose}><Settings size={16} /> Settings</Link>
+            <Link to="/support" onClick={onClose}><HelpCircle size={16}/> Support</Link>
             {onLogout && <button onClick={onLogout}><LogOut size={16} /> Sign out</button>}
           </div>
         </div>}

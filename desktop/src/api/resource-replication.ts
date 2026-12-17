@@ -12,13 +12,14 @@ type Work={identity:string;context:ServerRequestContext;resources:Resource[];rev
 // seconds leave room beneath the shared API quota for metadata and user actions.
 const BATCH=4,YIELD_MS=250,BATCH_GAP_MS=6_000,RETRY_MS=30_000,MAX_RETRY_MS=300_000,PUBLISH_MS=2_000;
 let work:Work|null=null,running=false,timer:ReturnType<typeof window.setTimeout>|null=null,requestSequence=0;
+let managingCopy=false;
 function current(job:Work):boolean{return work===job&&isServerRequestCurrent(job.context);}
 function clearTimer(){if(timer!==null){window.clearTimeout(timer);timer=null;}}
 function stop(){clearTimer();work=null;}
 function delay(attempts:number):number{return Math.min(MAX_RETRY_MS,RETRY_MS*2**Math.min(attempts-1,4));}
-function pending(job:Work):Resource[]{return job.resources.filter(row=>job.statuses[row.id]?.state!=='ready').sort((a,b)=>a.id.localeCompare(b.id));}
+function pending(job:Work):Resource[]{return job.resources.filter(row=>!['ready','released'].includes(job.statuses[row.id]?.state??'')).sort((a,b)=>a.id.localeCompare(b.id));}
 function schedule(){
-  clearTimer();const job=work;if(!job||!current(job)){stop();return;}
+  clearTimer();const job=work;if(!job||!current(job)){stop();return;}if(managingCopy)return;
   const rows=pending(job);if(!rows.length&&!job.dirty&&job.statusRevision===job.revision)return;
   const now=Date.now();
   const earliest=rows.reduce((earliest,row)=>Math.min(earliest,job.failures.get(row.id)?.until??0),rows.length?Infinity:now);
@@ -32,7 +33,7 @@ async function publishCopies(job:Work,force=false){
   job.dirty=false;job.publishedAt=Date.now();window.dispatchEvent(new Event('labos:resource-copies-updated'));
 }
 async function runBatch():Promise<void>{
-  const job=work;if(running||!job||!current(job))return;
+  const job=work;if(running||managingCopy||!job||!current(job))return;
   if(Math.max(job.pauseUntil,job.nextBatchAt)>Date.now()){schedule();return;}
   running=true;
   try{
@@ -52,7 +53,7 @@ async function runBatch():Promise<void>{
     job.nextBatchAt=Date.now()+BATCH_GAP_MS;
     let progressed=false;
     for(const row of batch){
-      if(!current(job)||revision!==job.revision)return;
+      if(managingCopy||!current(job)||revision!==job.revision)return;
       job.cursor=row.id;
       try{
         // Hints never authorize a file: native code rechecks the current session,
@@ -62,7 +63,7 @@ async function runBatch():Promise<void>{
           serverToken:job.context.token,resourceId:row.id,
         });
         if(!current(job)||revision!==job.revision)return;
-        if(!result||!['ready','copying'].includes(result.state))throw Error('Native copy progress unavailable');
+        if(!result||!['ready','copying','released'].includes(result.state))throw Error('Native copy progress unavailable');
         job.statuses[row.id]=result;job.failures.delete(row.id);job.transportFailures=0;
         progressed=true;
         if(result.state==='ready')job.dirty=true;
@@ -109,8 +110,49 @@ export async function pullResourceFiles(resources:Resource[]):Promise<void>{
   const ids=new Set(job.resources.map(row=>row.id));for(const id of job.failures.keys())if(!ids.has(id))job.failures.delete(id);
   clearTimer();if(!running)await runBatch();
 }
+
+export async function changeDeviceResourceCopy(id:string,action:'remove'|'restore',onProgress?:(percent:number)=>void){
+  const token=getToken();
+  if(!token||token.startsWith('local:'))throw Error('Connect and sign in online to manage this copy.');
+  const context=await captureServerRequest(token);
+  if(!context.accountId||!context.nativeSessionToken||!isServerRequestCurrent(context))throw Error('Your LabOS session changed.');
+  if(managingCopy)throw Error('Another device copy action is running.');
+  managingCopy=true;
+  clearTimer();
+  const wait=(ms:number)=>new Promise<void>(resolve=>window.setTimeout(resolve,ms));
+  const args={expectedAccountId:context.accountId,expectedSessionToken:context.nativeSessionToken,serverToken:token,resourceId:id};
+  try{
+    for(let attempt=0;running&&attempt<100;attempt++)await wait(YIELD_MS);
+    if(running)throw Error('A file copy is still in progress. Try again shortly.');
+    if(!isServerRequestCurrent(context))throw Error('Your LabOS session changed.');
+    if(action==='remove'){
+      await localBackend.invoke('release_local_resource',args);
+    }else{
+      let previous=-1;
+      while(isServerRequestCurrent(context)){
+        const result=await localBackend.invoke<CopyStatus & {verified_bytes:number;size_bytes:number}>('replicate_local_resource',{...args,restore:true});
+        if(result.state==='ready')break;
+        if(result.state!=='copying'||result.verified_bytes<=previous||!result.size_bytes)throw Error('The file could not be restored. Try again.');
+        previous=result.verified_bytes;
+        onProgress?.(Math.floor(100*previous/result.size_bytes));
+        await wait(BATCH_GAP_MS/BATCH);
+      }
+    }
+    if(!isServerRequestCurrent(context))throw Error('Your LabOS session changed.');
+    window.dispatchEvent(new Event('labos:copy-preferences-updated'));
+    await refreshLocalFileAccess().catch(()=>undefined);
+    if(isServerRequestCurrent(context))window.dispatchEvent(new Event('labos:resource-copies-updated'));
+  }catch(error){
+    await observeNativeAuthFailure(error,context);
+    throw error;
+  }finally{
+    managingCopy=false;
+    schedule();
+  }
+}
 if(typeof window!=='undefined'){
   const checkSession=()=>{if(work&&!current(work))stop();};
   window.addEventListener('labos-user-updated',checkSession);
+  window.addEventListener('labos:copy-preferences-updated',()=>{if(work&&current(work)){work.revision++;work.dirty=true;schedule();}});
   window.addEventListener('labos:auth-expired',checkSession);
 }

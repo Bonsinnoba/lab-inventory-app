@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { Download, FolderOpen, Music2, Settings2 } from 'lucide-react';
 import DailyUsePanel from './DailyUsePanel';
+import { scrollWithinPanel } from '../lib/scrollWithinPanel';
 
 interface Props { open: boolean; onOpenMusic: () => void; canManageDownloads?: boolean; }
 
@@ -12,7 +13,7 @@ export default function MediaManager({ open, onOpenMusic, canManageDownloads = f
       <Link to="/settings" className="inline-flex items-center gap-2 rounded-lg border border-border bg-surface px-3 py-2 text-sm hover:border-accent"><Settings2 size={16}/>Account & appearance</Link>
     </header>
     <nav aria-label="Media and system sections" className="flex flex-wrap gap-2 text-xs">
-      { [['daily-media','Media'],['daily-preferences','Preferences'],['daily-system','System health'],['daily-backup','Backup & export']].map(([id,label])=><button key={id} type="button" className="rounded-full border border-border bg-surface px-3 py-2 text-text-secondary hover:border-accent hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60" onClick={()=>document.getElementById(id)?.scrollIntoView({block:'start',behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})}>{label}</button>)}
+      { [['daily-media','Media'],['daily-preferences','Preferences'],['daily-system','System health'],['daily-backup','Backup & export']].map(([id,label])=><button key={id} type="button" className="rounded-full border border-border bg-surface px-3 py-2 text-text-secondary hover:border-accent hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60" onClick={()=>scrollWithinPanel(document.getElementById(id), { smooth: true })}>{label}</button>)}
     </nav>
     <section id="daily-media" aria-labelledby="daily-media-heading" className="scroll-mt-5 space-y-3">
       <h2 id="daily-media-heading" className="text-sm font-semibold">Your media workspace</h2>

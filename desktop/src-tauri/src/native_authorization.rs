@@ -25,13 +25,13 @@ impl ServerUser {
     }
 }
 #[derive(Deserialize)]
-struct LoginResponse { user: ServerUser, token: String }
+struct LoginResponse { user: ServerUser, token: String, #[serde(default)] offline_lease_seconds: Option<u64> }
 #[derive(Deserialize)]
 struct Permission { permission: String, effective: bool }
 #[derive(Deserialize)]
 struct PermissionResponse { user: ServerUser, permissions: Vec<Permission> }
 
-pub struct VerifiedLogin { pub user: ServerUser, pub token: String, pub permissions: Vec<String> }
+pub struct VerifiedLogin { pub user: ServerUser, pub token: String, pub permissions: Vec<String>, pub offline_lease_seconds: Option<u64> }
 pub struct VerifiedPermissions { pub user: ServerUser, pub permissions: Vec<String> }
 
 pub fn trusted_base() -> Result<String, AuthError> {
@@ -115,7 +115,7 @@ async fn login_at(base: &str, username: &str, password: &str) -> Result<Verified
     let verified = permissions_with(&client, base, &body.token, &body.user.id).await
         .map_err(|_| AuthError::invalid("Could not verify current server permissions. Try online sign-in again."))?;
     body.user.role = verified.user.role;
-    Ok(VerifiedLogin { user: body.user, token: body.token, permissions: verified.permissions })
+    Ok(VerifiedLogin { user: body.user, token: body.token, permissions: verified.permissions, offline_lease_seconds: body.offline_lease_seconds })
 }
 
 #[cfg(test)]

@@ -32,6 +32,24 @@ test('missing snapshots fail closed while native void deletes remain local',asyn
  const malformed=load({invoke:async()=>({})});await assert.rejects(malformed.api.getCanvas(project),/incomplete/);
  const deleted=load({invoke:async()=>undefined});await deleted.api.deleteBlock(id,project,block);assert.equal(deleted.requests.length,0);assert.equal(deleted.ipc[0][1].expected,block);
 });
+test('native null acknowledgements complete Canvas deletes without sending HTTP requests',async()=>{
+ const connector={id:randomUUID(),project_id:project,source_block_id:id,target_block_id:randomUUID(),label:'Parallel connection'};
+ const c=load({invoke:async()=>null});
+ await c.api.deleteConnector(connector.id,project,connector);
+ await c.api.deleteBlock(id,project,block);
+ assert.deepEqual(c.ipc.map(([command,args])=>[command,args.projectId,args.recordId,args.expected]),[
+  ['delete_local_project_connector',project,connector.id,connector],
+  ['delete_local_project_block',project,id,block],
+ ]);
+ assert.equal(c.requests.length,0);
+});
+test('Canvas deletes require a project on desktop and reject late acknowledgements',async()=>{
+ let c;c=load({invoke:async()=>{c.switchAccount();return null;}});
+ await assert.rejects(c.api.deleteConnector(id),/Local canvas is unavailable/);
+ assert.equal(c.ipc.length,0);
+ await assert.rejects(c.api.deleteConnector(id,project),/Account changed/);
+ assert.equal(c.requests.length,0);
+});
 test('browser flat updates retain project and reviewed values and stable uncertain retry identity',async()=>{
  let fail=true;const c=load({desktop:false,http:async()=>{if(fail)throw Error('lost ACK');return{ok:true,status:200,json:async()=>({...block,title:'New'})};}});
  await assert.rejects(c.api.updateBlock(id,{project_id:project,title:'New'},block));fail=false;
@@ -42,4 +60,13 @@ test('browser flat updates retain project and reviewed values and stable uncerta
 test('browser reads suppress old-account results and malformed snapshots',async()=>{
  let c;c=load({desktop:false,http:async()=>{c.switchAccount();return{ok:true,json:async()=>({blocks:[block],connectors:[]})};}});await assert.rejects(c.api.getCanvas(project),/Account changed/);
  await assert.rejects(load({desktop:false,http:async()=>({ok:true,json:async()=>({})})}).api.getCanvas(project),/incomplete/);
+});
+
+test('two intentional connectors with identical endpoints get distinct browser write identities', async () => {
+ const connection={source_block_id:id,target_block_id:randomUUID()};
+ const c=load({desktop:false,http:async()=>({ok:true,status:201,json:async()=>({id:randomUUID(),project_id:project,...connection})})});
+ const first=await c.api.createConnector(project,connection);
+ const second=await c.api.createConnector(project,connection);
+ assert.notEqual(first.id,second.id);
+ assert.notEqual(c.requests[0][1].headers['Idempotency-Key'],c.requests[1][1].headers['Idempotency-Key']);
 });

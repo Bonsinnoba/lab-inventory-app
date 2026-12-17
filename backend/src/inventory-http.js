@@ -5,7 +5,7 @@ import {applyInventoryMutation,authorizeInventoryImport} from './inventory-sync.
 
 const fail=(status,code,message)=>{throw Object.assign(new Error(message),{status,code});};
 const statuses=new Set(['available','in_use','damaged','needs_repair','needs_replacement','low_stock','retired']);
-const fields=['name','type','category','sku','initial_quantity','unit','dimensions','status','condition_notes','last_checked_at','unit_cost','replacement_cost','location_id','storage_location','storage_container_id','photo_url','supplier','supplier_id','part_number','acquisition_method','acquisition_source','acquisition_notes','next_maintenance_date','maintenance_interval_days','manufacturer','model_number','serial_number','asset_tag','calibration_interval_days','next_calibration_date','assigned_to','image_resource_id'];
+const fields=['name','type','category','sku','initial_quantity','unit','dimensions','status','condition_notes','reference_markdown','last_checked_at','unit_cost','replacement_cost','location_id','storage_location','storage_container_id','photo_url','supplier','supplier_id','part_number','acquisition_method','acquisition_source','acquisition_notes','next_maintenance_date','maintenance_interval_days','manufacturer','model_number','serial_number','asset_tag','calibration_interval_days','next_calibration_date','assigned_to','image_resource_id'];
 
 export async function inventoryImportHttpMutation(req,res,next){
   let client;

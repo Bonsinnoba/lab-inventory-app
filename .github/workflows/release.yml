@@ -20,6 +20,7 @@ jobs:
     env:
       RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
       VITE_API_BASE_URL: ${{ vars.LABOS_API_BASE_URL }}
+      LABOS_NATIVE_API_BASE: ${{ vars.LABOS_API_BASE_URL }}
 
     steps:
       - name: Checkout release tag
@@ -59,7 +60,7 @@ jobs:
             }
           }
 
-          if ($cargo -notmatch "(?m)^version\s*=\s*"$([regex]::Escape($tagVersion))"\s*$") {
+          if ($cargo -notmatch ('(?m)^version\s*=\s*"{0}"\s*$' -f [regex]::Escape($tagVersion))) {
             throw "desktop/src-tauri/Cargo.toml does not match release version $tagVersion."
           }
 
@@ -72,8 +73,12 @@ jobs:
             throw "Repository variable LABOS_API_BASE_URL is required for release builds. Set it to the LabOS server API base URL, including /api."
           }
 
-          if ($env:VITE_API_BASE_URL -notmatch '/api$') {
-            throw "LABOS_API_BASE_URL must end with /api."
+          $api = $null
+          if (-not [Uri]::TryCreate($env:VITE_API_BASE_URL, [UriKind]::Absolute, [ref]$api) -or
+              $api.Scheme -ne 'https' -or -not $api.Host -or $api.IsLoopback -or
+              $api.UserInfo -or $api.Query -or $api.Fragment -or
+              $api.OriginalString -cnotmatch '/api$') {
+            throw 'LABOS_API_BASE_URL must be a remote HTTPS URL ending in /api, without credentials, a query, or a fragment.'
           }
 
           Write-Host "Release API endpoint: $env:VITE_API_BASE_URL"
@@ -82,9 +87,23 @@ jobs:
         working-directory: desktop
         run: npm ci
 
+      - name: Prepare native Perl for SQLCipher
+        shell: pwsh
+        run: |
+          $perlBin = 'C:\Strawberry\perl\bin'
+          $perl = Join-Path $perlBin 'perl.exe'
+          if (-not (Test-Path -LiteralPath $perl)) {
+            choco install strawberryperl --yes --no-progress
+            if ($LASTEXITCODE -ne 0) { throw 'Strawberry Perl installation failed.' }
+          }
+          & $perl -MLocale::Maketext::Simple -e 1
+          if ($LASTEXITCODE -ne 0) { throw 'SQLCipher requires a complete native Perl.' }
+          $perlBin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          'OPENSSL_NO_ASM=1' | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Build LabOS desktop
         working-directory: desktop
-        run: npm run tauri:build
+        run: npm run tauri:build -- --features working-encryption
 
       - name: Generate checksums
         shell: pwsh

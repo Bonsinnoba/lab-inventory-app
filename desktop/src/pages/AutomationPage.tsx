@@ -2,13 +2,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { BellRing, CalendarClock, CheckCircle2, RefreshCw, AlertCircle } from 'lucide-react';
 import { getAutomationDue, getAutomationState, runAutomation } from '../api/automation';
 import { useToast } from '../contexts/ToastContext';
+import { useBackgroundPollingPaused } from '../lib/backgroundPolling';
 
 export default function AutomationPage() {
   const qc = useQueryClient();
   const { showToast } = useToast();
+  const pollingPaused=useBackgroundPollingPaused();
   const due = useQuery({ queryKey: ['automation-due'], queryFn: getAutomationDue });
 
-  const state=useQuery({queryKey:['automation-state'],queryFn:getAutomationState,refetchInterval:15000});
+  const state=useQuery({queryKey:['automation-state'],queryFn:getAutomationState,refetchInterval:pollingPaused?false:15000,refetchOnReconnect:!pollingPaused,refetchOnWindowFocus:!pollingPaused});
   const run = useMutation({
     mutationFn: runAutomation,
     onSuccess: (result) => {

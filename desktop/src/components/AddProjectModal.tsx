@@ -110,7 +110,7 @@ export default function AddProjectModal({ onClose }: AddProjectModalProps) {
           </div>
 
           <div>
-            <label className="ui-label"><span>Budget</span>
+            <label className="ui-label"><span>Budget (GH₵)</span>
             <input
               type="number"
               step="0.01"

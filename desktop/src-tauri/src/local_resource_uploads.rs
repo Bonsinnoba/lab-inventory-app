@@ -152,6 +152,10 @@ fn capability(c:&Connection,id:&str)->Result<String,String>{
     Ok(format!("{:x}",Sha256::digest(format!("labos-file:{token}:{id}").as_bytes())))
 }
 pub(crate) fn resolved_file(app:&AppHandle,c:&Connection,id:&str)->Result<(PathBuf,String,u64),String>{
+    crate::local_resource_replication::schema(c)?;
+    if crate::local_resource_replication::copy_opted_out(c,&local_db::active_account(c)?,id)? {
+        return Err("This resource is online only.".into());
+    }
     crate::local_resource_tree_moves::require_pending_read(c,id)?;
     if let Ok(file)=crate::local_resource_edits::readable(app,c,id){return Ok(file)}
     if let Ok((account,change,mime,size))=readable_file(c,id){
@@ -235,6 +239,7 @@ struct FileAccessScan {
     files: serde_json::Map<String,Value>,
 }
 fn file_access_record(app:&AppHandle,c:&Connection,account:&str,record:&local_resources::LocalResource,source:u8)->Result<Option<Value>,String>{
+    if crate::local_resource_replication::copy_opted_out(c,account,&record.id)? { return Ok(None); }
     if source&2!=0&&crate::local_resource_edits::readable(app,c,&record.id).is_ok(){
         let pending:bool=c.query_row("SELECT EXISTS(SELECT 1 FROM active_sync_outbox WHERE entity_type='resource' AND entity_id=?1 AND operation='edit_content' AND synced_at IS NULL)",[&record.id],|r|r.get(0)).map_err(err)?;
         return Ok(Some(json!({"path":format!("{}.{}",record.id,capability(c,&record.id)?),"pending":pending})))

@@ -83,6 +83,11 @@ fn offline_lease_modifier(role: &str, permissions: &[String]) -> &'static str {
     if privileged { "+24 hours" } else { "+7 days" }
 }
 
+fn policy_lease_modifier(role:&str,permissions:&[String],seconds:Option<u64>)->String{
+    let cap=if offline_lease_modifier(role,permissions)=="+24 hours"{86400}else{604800};
+    match seconds {Some(value)=>format!("+{} seconds",value.min(cap)),None=>offline_lease_modifier(role,permissions).to_owned()}
+}
+
 // Cap leases from the last password-authenticated login. Reading permissions,
 // reopening the app, and upgrading an old cache must never renew credentials.
 pub(crate) fn enforce_offline_lease_bounds(c: &rusqlite::Connection) -> Result<(), String> {
@@ -258,7 +263,7 @@ fn finish_native_login(c:&mut rusqlite::Connection,verified:Result<crate::native
 }
 
 fn publish_verified_login(connection:&mut rusqlite::Connection,verified:crate::native_authorization::VerifiedLogin,password:&str,generation:i64)->Result<serde_json::Value,String>{
-    let crate::native_authorization::VerifiedLogin{user,token:server_token,permissions}=verified;
+    let crate::native_authorization::VerifiedLogin{user,token:server_token,permissions,offline_lease_seconds}=verified;
     let crate::native_authorization::ServerUser{id:central_user_id,username,role,mut display_name,mut email,..}=user;
     if central_user_id.trim().is_empty(){return Err("Central user ID is required".into())}
     if username.trim().len()<3||username.trim().len()>64{return Err("Username must be between 3 and 64 characters".into())}
@@ -272,7 +277,7 @@ fn publish_verified_login(connection:&mut rusqlite::Connection,verified:crate::n
     check_generation(&c,generation)?;
     crate::local_profiles::preserve_pending(&c,&central_user_id,&mut display_name,&mut email)?;
     c.execute("UPDATE local_auth_clock SET last_seen=CAST(strftime('%s','now') AS INTEGER) WHERE id=1",[]).map_err(|e|e.to_string())?;
-    let lease=offline_lease_modifier(&role,&permissions);
+    let lease=policy_lease_modifier(&role,&permissions,offline_lease_seconds);
     let permissions_json=serde_json::to_string(&permissions).map_err(|e|format!("Unable to encode permissions: {e}"))?;
     let local_id:Option<String>=c.query_row(
         "SELECT id FROM local_users WHERE central_user_id=?1",
@@ -486,6 +491,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn server_policy_can_only_shorten_native_offline_caps(){
+        assert_eq!(policy_lease_modifier("admin",&vec![],Some(3600)),"+3600 seconds");
+        assert_eq!(policy_lease_modifier("admin",&vec![],Some(u64::MAX)),"+86400 seconds");
+        assert_eq!(policy_lease_modifier("member",&vec![],Some(u64::MAX)),"+604800 seconds");
+        assert_eq!(policy_lease_modifier("member",&vec!["finance.import".into()],Some(172800)),"+86400 seconds");
+        assert_eq!(policy_lease_modifier("member",&vec![],None),"+7 days");
+        assert_eq!(policy_lease_modifier("member",&vec![],Some(0)),"+0 seconds");
+    }
+    #[test]
     #[ignore="requires the real Docker API stopped and LABOS_AUTH_STOPPED_PROBE=1"]
     fn stopped_api_native_fallback_preserves_lease_and_author(){
         assert_eq!(std::env::var("LABOS_AUTH_STOPPED_PROBE").as_deref(),Ok("1"));
@@ -571,7 +585,7 @@ mod tests {
         c.execute("DELETE FROM local_session",[]).unwrap();advance_generation(&c).unwrap();
         let verified=crate::native_authorization::VerifiedLogin {
             user:crate::native_authorization::ServerUser{id:uuid::Uuid::new_v4().to_string(),username:"verified-fixture".into(),role:"member".into(),display_name:None,email:None,is_active:Some(true),created_at:None},
-            token:"server-token".into(),permissions:vec!["notes.view".into()],
+            token:"server-token".into(),permissions:vec!["notes.view".into()],offline_lease_seconds:None,
         };
         assert!(publish_verified_login(&mut c,verified,"fixture-password",generation).unwrap_err().contains("Session changed"));
         assert_eq!(c.query_row("SELECT COUNT(*) FROM local_session",[],|r|r.get::<_,i64>(0)).unwrap(),0);

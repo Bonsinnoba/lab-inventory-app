@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { CalendarClock } from 'lucide-react';
 import type { Resource } from '../api/resources';
-import { queueVideoDownload, type DownloadQuality } from '../api/mediaDownloads';
+import { queueVideoDownload, downloadQualities, downloadQualityLabel, type DownloadQuality } from '../api/mediaDownloads';
 import { captureAccountSession, isAccountSessionCurrent } from '../api/auth';
 import { downloadFailureMessage } from '../api/download-presentation';
 import { useToast } from '../contexts/ToastContext';
@@ -13,7 +13,8 @@ export default function DownloadIntake({ resource, defaultQuality }: { resource:
   const account = captureAccountSession();
   const qc = useQueryClient();
   const { showToast } = useToast();
-  const [quality, setQuality] = useState<DownloadQuality>(defaultQuality || '720p');
+  const [selectedQuality, setQuality] = useState<DownloadQuality>();
+  const quality = selectedQuality ?? defaultQuality ?? '720p';
   const [schedule, setSchedule] = useState('');
   const submit = useMutation({
     mutationFn: async () => {
@@ -40,9 +41,9 @@ export default function DownloadIntake({ resource, defaultQuality }: { resource:
       <CalendarClock size={17} className="text-accent shrink-0"/>
     </div>
     <div className="mt-3 grid grid-cols-1 sm:grid-cols-[8rem_1fr_auto] gap-3 items-end">
-      <label className="text-xs text-text-secondary">Quality<select aria-label={`Quality for ${resource.name}`} value={quality} onChange={e=>setQuality(e.target.value as DownloadQuality)} disabled={disabled} className={control}>{['720p','1080p','480p','best'].map(q=><option key={q}>{q}</option>)}</select></label>
+      <label className="text-xs text-text-secondary">Format<select aria-label={`Format for ${resource.name}`} value={quality} onChange={e=>setQuality(e.target.value as DownloadQuality)} disabled={disabled} className={control}>{downloadQualities.map(q=><option key={q} value={q}>{downloadQualityLabel(q)}</option>)}</select></label>
       <label className="text-xs text-text-secondary">Schedule (optional)<input aria-label={`Schedule for ${resource.name}`} type="datetime-local" value={schedule} onChange={e=>setSchedule(e.target.value)} disabled={disabled} className={control}/></label>
-      <button type="button" onClick={()=>submit.mutate()} disabled={disabled} className="px-3 py-2 bg-accent text-bg rounded-sm text-sm disabled:opacity-50">{submit.isPending?'Saving…':submit.isSuccess?'Saved':schedule?'Save schedule':'Use download defaults'}</button>
+      <button type="button" onClick={()=>submit.mutate()} disabled={disabled} className="px-3 py-2 bg-accent text-bg rounded-sm text-sm disabled:opacity-50">{submit.isPending?'Saving…':submit.isSuccess?'Saved':schedule?'Save schedule':'Queue download'}</button>
     </div>
     <p className="text-xs text-text-secondary mt-2">Leave the time blank to use the download worker’s global schedule. Offline requests stay on this PC until synchronization.</p>
     {submit.isError&&<p role="alert" className="mt-2 text-xs text-status-danger">{downloadFailureMessage(submit.error,'Unable to save download schedule')}. The saved link remains here; you do not need to add it again.</p>}

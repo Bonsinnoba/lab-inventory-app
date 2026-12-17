@@ -1,0 +1,20 @@
+{
+  "package": {
+    "productName": "LabOS Remote Pilot"
+  },
+  "tauri": {
+    "bundle": {
+      "identifier": "com.labos.remote-pilot",
+      "targets": ["nsis"],
+      "windows": {
+        "nsis": { "installMode": "currentUser" }
+      }
+    },
+    "windows": [
+      {
+        "title": "LabOS Remote Pilot",
+        "fileDropEnabled": false
+      }
+    ]
+  }
+}

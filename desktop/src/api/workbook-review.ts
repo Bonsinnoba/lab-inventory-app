@@ -1,3 +1,4 @@
+import { LAB_CURRENCY } from '../lib/currency';
 import {invoke} from '@tauri-apps/api/tauri';
 import {captureAccountSession,isAccountSessionCurrent} from './auth';
 import {parseWorkbookSheet} from './excel';
@@ -9,8 +10,8 @@ export const FINANCE_HEADERS=['Transaction ID','Date','Direction','Type','Amount
 export const PURCHASE_HEADERS=['Purchase Reference','Purchase Date','Supplier','Invoice Number','Project','Currency','LabOS ID','Item Name','SKU','Type','Category','Unit','Quantity','Unit Cost','Tax','Location','Notes'];
 const text=(v:unknown)=>v==null?'':String(v).trim();
 const canonical=(v:unknown)=>{const s=text(v).replaceAll('-','').toLowerCase();return /^[a-f0-9]{32}$/.test(s)?s.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,'$1-$2-$3-$4-$5'):null;};
-function rowsFromSheet(rows:unknown[][],headers:string[]):Row[]{
- const actual=(rows[0]||[]).map(text),missing=headers.filter(h=>!actual.includes(h));
+function rowsFromSheet(rows:unknown[][],headers:string[],required=headers):Row[]{
+ const actual=(rows[0]||[]).map(text),missing=required.filter(h=>!actual.includes(h));
  if(missing.length||new Set(actual.filter(Boolean)).size!==actual.filter(Boolean).length)throw Error(`Invalid workbook columns${missing.length?`: ${missing.join(', ')}`:': duplicate headers'}`);
  const rowsOut=rows.slice(1).map(row=>Object.fromEntries(headers.map(h=>[h,row[actual.indexOf(h)]??'']))).filter(row=>Object.values(row).some(v=>text(v)));
  if(rowsOut.length>500)throw Error('Review at most 500 workbook rows at a time');return rowsOut;
@@ -63,19 +64,20 @@ export function validateFinanceWorkbook(sheet:unknown[][],filename:string,contex
  return{template:'finance-transactions-v1',filename,total_rows:rows.length,ready_rows:valid.length,error_rows:errors.length,creates:valid.filter(r=>!r.id).length,updates:valid.filter(r=>r.id).length,errors,preview:valid.slice(0,25),valid_rows:valid,snapshot:context.transactions,source:'local' as const};
 }
 export function validatePurchaseWorkbook(sheet:unknown[][],filename:string,context:ReviewContext){
- const rows=rowsFromSheet(sheet,PURCHASE_HEADERS),valid:Row[]=[],errors:Array<{row:number;errors:string[]}>=[],batchMetadata=new Map<string,string>();
+ const rows=rowsFromSheet(sheet,PURCHASE_HEADERS,['Purchase Date','Quantity']),valid:Row[]=[],errors:Array<{row:number;errors:string[]}>=[],batchMetadata=new Map<string,string>(),automaticReferences=new Map<string,string>();
  rows.forEach((r,index)=>{
-  const e:string[]=[],referenceName=text(r['Purchase Reference']),day=date(r['Purchase Date'],e,true),quantity=number(r.Quantity,'Quantity',e,true,true),unitCost=number(r['Unit Cost'],'Unit Cost',e)??0,tax=number(r.Tax,'Tax',e)??0;
-  if(!referenceName)e.push('Purchase Reference is required');
+  const e:string[]=[];let referenceName=text(r['Purchase Reference']);const day=date(r['Purchase Date'],e,true),quantity=number(r.Quantity,'Quantity',e,true,true),unitCost=number(r['Unit Cost'],'Unit Cost',e)??0,tax=number(r.Tax,'Tax',e)??0;
+  for(const [label,value] of [['Unit Cost',unitCost],['Tax',tax]] as const)if(Number.isFinite(value)&&Math.abs(value*100-Math.round(value*100))>1e-5)e.push(`${label} supports at most two decimal places`);
+  if(Number.isFinite(quantity)&&Math.abs(quantity!*1000-Math.round(quantity!*1000))>1e-5)e.push('Quantity supports at most three decimal places');
   const suppliedId=text(r['LabOS ID']),sku=text(r.SKU),name=text(r['Item Name']);let item:Row|undefined;
   if(suppliedId){const id=reference(suppliedId,'LabOS ID',context.items,e);item=context.items?.find(row=>canonical(row.id)===id);}
   else {const matches=sku?context.items?.filter(row=>text(row.sku).toLowerCase()===sku.toLowerCase()):name?context.items?.filter(row=>text(row.name).toLowerCase()===name.toLowerCase()):[];if((matches?.length??0)>1)e.push('Ambiguous item match; provide LabOS ID');else item=matches?.[0];}
   const type=text(r.Type)||item?.type;if(!name&&!item)e.push('Item Name is required for new items');
   if(!['tool','component','equipment','material','chemical','consumable','instrument','spare_part'].includes(type))e.push('Invalid inventory type');
-  const projectName=text(r.Project),projects=context.projects?.filter(p=>text(p.name).toLowerCase()===projectName.toLowerCase());
+  const enteredProject=text(r.Project);const matches=context.projects?.filter(p=>text(p.name).toLowerCase()===enteredProject.toLowerCase()||canonical(p.id)===canonical(enteredProject)&&canonical(enteredProject)!==null);const projectName=matches?.length?enteredProject:/^(no project|none|unassigned)$/i.test(enteredProject)?'':enteredProject,projects=matches;
   if(projectName&&projects?.length!==1)e.push('Project must match exactly one authorized local project');const project=projectName&&projects?.length===1?projects[0].id:null;
-  const currency=text(r.Currency)||'USD',supplier=text(r.Supplier)||null,invoice=text(r['Invoice Number'])||null;
-  const metadata=JSON.stringify([day,supplier,invoice,project,currency]);if(batchMetadata.has(referenceName)&&batchMetadata.get(referenceName)!==metadata)e.push('Lines with the same Purchase Reference must share date, supplier, invoice, project and currency');else batchMetadata.set(referenceName,metadata);
+  const currency=text(r.Currency)||LAB_CURRENCY,supplier=text(r.Supplier)||null,invoice=text(r['Invoice Number'])||null;
+  const metadata=JSON.stringify([day,supplier,invoice,project,currency]);if(!referenceName){if(!automaticReferences.has(metadata)){let n=automaticReferences.size+1,reference=`Auto purchase ${n}`;while(rows.some(row=>text(row['Purchase Reference'])===reference)||[...automaticReferences.values()].includes(reference)){n++;reference=`Auto purchase ${n}`;}automaticReferences.set(metadata,reference);}referenceName=automaticReferences.get(metadata)!;}if(batchMetadata.has(referenceName)&&batchMetadata.get(referenceName)!==metadata)e.push('Lines with the same Purchase Reference must share date, supplier, invoice, project and currency');else batchMetadata.set(referenceName,metadata);
   permission(context,'finance.create_expense',e);for(const p of item?['inventory.edit','inventory.adjust_stock']:['inventory.create'])permission(context,p,e);if(project)permission(context,'projects.edit',e);
   const total=Math.round(((quantity??0)*unitCost+tax)*100)/100;if(!Number.isFinite(total)||total>Number.MAX_SAFE_INTEGER)e.push('Purchase line total exceeds supported range');
   if(e.length)errors.push({row:index+2,errors:e});else valid.push({row:index+2,reference:referenceName,purchase_date:day,supplier,invoice_number:invoice,project_id:project,currency,item_id:item?.id||null,item_name:name||item?.name,sku:sku||item?.sku||null,type,category:text(r.Category)||item?.category||null,unit:text(r.Unit)||item?.unit||null,quantity,unit_cost:unitCost,tax,line_total:total,storage_location:text(r.Location)||item?.storage_location||null,notes:text(r.Notes)||null});

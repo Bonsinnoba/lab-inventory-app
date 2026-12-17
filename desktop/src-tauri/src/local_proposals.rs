@@ -36,7 +36,7 @@ fn write(c:&Connection,rows:&[Value])->Result<(),String>{c.execute("INSERT INTO 
 pub(crate) fn authority(c:&Connection,graph:&Value,accept:bool)->Result<(),String>{
  local_auth::require_local_permission(c,"projects.view")?;
  if graph["target"]["mode"]=="existing"{local_projects::require_cached_proposal_target(c,graph["target"]["project_id"].as_str().ok_or("Target missing")?)?;}else{local_auth::require_local_permission(c,"projects.create")?;}
- if accept&&(!list(&graph["tasks"],40)?.is_empty()||!list(&graph["experiments"],20)?.is_empty()){local_auth::require_local_permission(c,"projects.edit")?;}Ok(())
+ if accept&&(graph["target"]["mode"]=="new"||!list(&graph["tasks"],40)?.is_empty()||!list(&graph["experiments"],20)?.is_empty()){local_auth::require_local_permission(c,"projects.edit")?;}Ok(())
 }
 fn enqueue(c:&Connection,id:&str,operation:&str,payload:Value)->Result<String,String>{let change=local_db::new_uuid();let device:String=c.query_row("SELECT device_id FROM device_identity WHERE id=1",[],|r|r.get(0)).map_err(err)?;c.execute("INSERT INTO sync_outbox(change_id,device_id,entity_type,entity_id,operation,payload_json) VALUES(?1,?2,'assistant_proposal',?3,?4,?5)",params![change,device,id,operation,payload.to_string()]).map_err(err)?;Ok(change)}
 fn save(c:&mut Connection,account:&str,id:&str,title:&str,graph:Value,generation:Option<String>,provenance:Option<Value>,expected:u64)->Result<Value,String>{

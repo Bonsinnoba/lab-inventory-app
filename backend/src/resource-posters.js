@@ -4,6 +4,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash,randomUUID} from 'node:crypto';
 import {resolveStoragePath} from './storage.js';
+import { readServerStoragePressure } from './storage-pressure.js';
 
 const backend=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const ffmpeg=process.env.FFMPEG_PATH||path.join(backend,'tools','ffmpeg','bin',process.platform==='win32'?'ffmpeg.exe':'ffmpeg');
@@ -23,7 +24,8 @@ function extract(input,output,seek){
   });
 }
 export async function ensureResourcePoster(resource){
-  const source=resource.kind==='file'&&resource.file_type==='video'?resource.storage_path:resource.local_media_path;
+  const source=resource.kind==='file'&&resource.file_type==='video'?resource.storage_path:
+    resource.local_media_mime_type?.startsWith('audio/')?null:resource.local_media_path;
   if(!source)throw Object.assign(new Error('No video file available'),{status:404});
   if(!/^[0-9a-f-]{36}$/i.test(resource.id))throw new Error('Invalid resource ID');
   const input=resolveStoragePath(source),stat=await fs.stat(input);
@@ -32,6 +34,8 @@ export async function ensureResourcePoster(resource){
   if(await fs.stat(target).then(s=>s.isFile()&&s.size>0&&s.size<=1048576).catch(()=>false))return target;
   if(pending.has(target))return pending.get(target);
   if((failed.get(target)||0)>Date.now())throw unavailable('Video preview temporarily unavailable');
+  if(await readServerStoragePressure()!=='normal')throw unavailable('New previews are paused while server storage is low or unavailable');
+  if(pending.has(target))return pending.get(target);
   if(active>=2)throw unavailable('Video preview service is busy; retry later');
   const task=(async()=>{
     active++;let temp;
@@ -48,6 +52,7 @@ export async function ensureResourcePoster(resource){
     finally{active--;pending.delete(target);if(temp)await fs.unlink(temp).catch(()=>{});}
   })();pending.set(target,task);return task;
 }
+export function activePosterCount() { return active; }
 export async function prepareResourcePoster(resource){
   if(resource.file_type!=='video')return;
   try{await ensureResourcePoster(resource);}catch{/* Upload remains successful; protected reads can retry later. */}

@@ -51,21 +51,21 @@ export default function LoginPage({ onLoginSuccess, notice,lockedUsername }: Log
   };
 
   if (!authStatusReady) {
-    return <div className="min-h-screen flex items-center justify-center text-text-secondary text-sm">Preparing sign-in…</div>;
+    return <div className="h-full min-h-0 overflow-y-auto flex items-center justify-center px-4 py-6 text-text-secondary text-sm">Preparing sign-in…</div>;
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center">
-      <div className="w-full max-w-md p-8">
-        <div className="bg-surface border border-border rounded-md p-8">
-          <div className="text-center mb-8">
-            <h1 className="text-3xl font-ui font-semibold text-text-primary mb-2">Welcome Back</h1>
+    <div className="h-full min-h-0 flex items-start justify-center overflow-y-auto px-3 py-4 sm:items-center sm:px-5 sm:py-6">
+      <div className="my-auto w-full max-w-md py-2 sm:py-4">
+        <div className="bg-surface border border-border rounded-md p-4 sm:p-6 md:p-8">
+          <div className="text-center mb-5 sm:mb-7">
+            <h1 className="text-2xl sm:text-3xl font-ui font-semibold text-text-primary mb-2">Welcome Back</h1>
             <p className="text-text-secondary text-sm">
               {isTauriLocal ? 'Sign in with your central LabOS account' : 'Sign in to access your lab inventory'}
             </p>
           </div>
 
-          {notice && <div role="status" className="mb-6 rounded-sm border border-accent/40 bg-accent/10 p-4 text-sm text-text-primary">{notice}</div>}
+          {notice && <div role="status" className="mb-4 rounded-sm border border-accent/40 bg-accent/10 p-3 text-sm text-text-primary break-words">{notice}</div>}
           {startupError&&<p role="alert" className="mb-4 rounded border border-status-warn p-3 text-sm text-text-secondary">{startupError}</p>}
           {startupNotice&&<p role="status" className="mb-4 break-words rounded border border-border p-3 text-sm text-text-secondary">{startupNotice}</p>}
           {error && (
@@ -74,7 +74,7 @@ export default function LoginPage({ onLoginSuccess, notice,lockedUsername }: Log
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-6">
+          <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-5">
             <div>
               <label className="block text-text-secondary text-sm mb-2">Username</label>
               <input
@@ -82,7 +82,7 @@ export default function LoginPage({ onLoginSuccess, notice,lockedUsername }: Log
                 value={lockedUsername??username}
                 readOnly={!!lockedUsername}
                 onChange={(e) => setUsername(e.target.value)}
-                className="w-full px-4 py-3 bg-bg border border-border rounded-sm text-text-primary placeholder:text-text-secondary focus:outline-none focus:border-accent"
+                className="w-full min-w-0 px-3 py-2.5 sm:px-4 sm:py-3 bg-bg border border-border rounded-sm text-text-primary placeholder:text-text-secondary focus:outline-none focus:border-accent"
                 placeholder="Enter your username"
                 required
                 autoComplete="username"
@@ -96,7 +96,7 @@ export default function LoginPage({ onLoginSuccess, notice,lockedUsername }: Log
                   type={showPassword ? 'text' : 'password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="w-full px-4 py-3 bg-bg border border-border rounded-sm text-text-primary placeholder:text-text-secondary focus:outline-none focus:border-accent pr-12"
+                  className="w-full min-w-0 px-3 py-2.5 sm:px-4 sm:py-3 bg-bg border border-border rounded-sm text-text-primary placeholder:text-text-secondary focus:outline-none focus:border-accent pr-12"
                   placeholder="Enter your password"
                   required
                   autoComplete="current-password"
@@ -123,14 +123,14 @@ export default function LoginPage({ onLoginSuccess, notice,lockedUsername }: Log
           {isTauriLocal&&!lockedUsername&&<StandaloneRecovery onBusyChange={setRecoveryBusy}/>}
 
           {isTauriLocal && (
-            <p className="mt-6 text-center text-text-secondary text-xs">
+            <p className="mt-4 sm:mt-6 text-center text-text-secondary text-xs leading-relaxed">
               Accounts are created and managed centrally. This installation has no local administrator.
               If you are offline, you can sign in only if this account has previously been authorized on this installation.
             </p>
           )}
         </div>
 
-        <div className="mt-4 text-center text-text-secondary text-xs">
+        <div className="mt-3 pb-2 text-center text-text-secondary text-xs">
           <p>Lab Inventory Management System</p>
         </div>
       </div>

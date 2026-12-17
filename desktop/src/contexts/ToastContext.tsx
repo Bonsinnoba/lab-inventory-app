@@ -1,3 +1,4 @@
+import {getReaderPreferences} from '../lib/readerPreferences';
 import { createContext, useContext, useState, useCallback, ReactNode } from 'react';
 import { CheckCircle2, XCircle, Info, X } from 'lucide-react';
 
@@ -10,7 +11,7 @@ interface Toast {
 }
 
 interface ToastContextValue {
-  showToast: (message: string, type?: ToastType) => void;
+  showToast: (message: string, type?: ToastType, options?: {routine?:boolean}) => void;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
@@ -36,7 +37,8 @@ const COLORS: Record<ToastType, string> = {
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
 
-  const showToast = useCallback((message: string, type: ToastType = 'success') => {
+  const showToast = useCallback((message: string, type: ToastType = 'success', options?:{routine?:boolean}) => {
+    if(options?.routine&&type!=='error'&&!getReaderPreferences().routineToasts)return;
     const id = `${Date.now()}-${Math.random()}`;
     setToasts((prev) => [...prev, { id, message, type }]);
     setTimeout(() => {

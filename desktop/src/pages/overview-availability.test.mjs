@@ -11,7 +11,7 @@ function render(page,queries,initialTab){
   function load(path){
     if(cache[path])return cache[path];const exports={};cache[path]=exports;
     const code=ts.transpileModule(readFileSync(new URL(path,import.meta.url),'utf8'),{compilerOptions:{jsx:ts.JsxEmit.ReactJSX,module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-    vm.runInNewContext(code,{exports,require:p=>{
+    vm.runInNewContext(code,{exports,URLSearchParams,require:p=>{
       if(p==='react')return {...React,useState:initial=>React.useState(initial==='overview'&&initialTab?initialTab:initial)};if(p==='react/jsx-runtime')return jsx;
       if(p==='@tanstack/react-query')return{useQuery:({queryKey})=>({isLoading:false,refetch:()=>{},...queries[queryKey.join(':')]}),useQueryClient:()=>({}),useMutation:()=>({})};
       if(p==='react-router-dom')return{Link:({children,to,...props})=>React.createElement('a',{href:to,...props},children)};
@@ -22,6 +22,9 @@ function render(page,queries,initialTab){
       if(p.endsWith('ReadAvailabilityNotice'))return load('../components/ReadAvailabilityNotice.tsx');
       if(p.endsWith('useManualRefresh'))return load('../hooks/useManualRefresh.ts');
       if(p.endsWith('read-availability'))return load('../api/read-availability.ts');
+      if(p.endsWith('currency'))return load('../lib/currency.ts');
+      if(p.endsWith('recordLinks'))return load('../lib/recordLinks.ts');
+      if(['SupplierDetails','SupplierEditor','FinanceBreakdownReports'].some(name=>p.endsWith(name)))return{default:()=>null};
       if(p.startsWith('../api/'))return{};
       if(p==='./auth')return{};
       throw Error(p);
@@ -33,6 +36,18 @@ const meta=sections=>({source:'local',readAt:'2026-10-09T12:00:00Z',sections});
 test('Dashboard renders known project and unknown health, not false success states',()=>{
   const html=render('DashboardPage',{'experience:dashboard':{data:{availability:meta({inventory:'unavailable',projects:'available',tasks:'partial',recent:'partial'}),metrics:{active_projects:1,overdue_tasks:null,due_next_7_days:null,low_stock:null},projects:[{id:'p',name:'Visible project',open_tasks:null,experiment_count:null,health_score:null,health:'unknown'}],overdue:[],due:[],recent:[],low_stock:[]}}});
   assert.match(html,/Visible project/);assert.match(html,/Task totals are incomplete/);assert.match(html,/Inventory is unavailable/);assert.doesNotMatch(html,/100%|No overdue tasks\.|Stock levels are above/);
+});
+test('supplier creation and editing stay available when the operations summary fails',()=>{
+  const html=render('OperationsPage',{
+    'operations-overview':{error:new Error('Unavailable')},
+    'operations-suppliers':{data:[{id:'vendor',name:'Bench Supplies',email:'orders@example.test',sync_version:3}]},
+    'current-permissions':{data:['inventory.view','inventory.create','inventory.edit']},
+  },'suppliers');
+  assert.match(html,/Bench Supplies/);
+  assert.match(html,/orders@example.test/);
+  assert.match(html,/Add supplier/);
+  assert.match(html,/Edit Bench Supplies/);
+  assert.doesNotMatch(html,/Unable to load laboratory operations/);
 });
 test('Operations keeps navigation available and does not display healthy stock for missing inventory',()=>{
   const html=render('OperationsPage',{'operations-overview':{data:{availability:meta({inventory:'unavailable',maintenance:'available',requirements:'available',bom:'unavailable'}),summary:{total_items:null,low_stock:null,equipment:null,tools:null,stock_value:null},low_stock:[],calibration_due:[],missing_bom:[],equipment:[],maintenance_due:[],requirements:[]}},'operations-suppliers':{data:[]}});

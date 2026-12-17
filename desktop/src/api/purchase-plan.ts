@@ -1,3 +1,5 @@
+import { ensureItemSku } from './item-sku';
+
 type RecordValue=Record<string,any>;
 const cents=(v:number)=>Math.round(v*100)/100;
 export type PurchasePlan={id:string;accountId:string;base:string;payload:{rows:RecordValue[];batches:RecordValue[];lines:RecordValue[];inventory_protocol:number;item_bases:RecordValue[]}};
@@ -16,7 +18,7 @@ export function preparePurchasePlan(lines:RecordValue[],inventory:RecordValue[],
   if(!planned){
    const old=line.item_id?inventory.find(r=>r.id===line.item_id):null;if(line.item_id&&!old)throw Error('Purchase item is no longer in the reviewed inventory');
    if(old&&(!Number.isSafeInteger(old.sync_version)||old.sync_version<1))throw Error('Refresh inventory to obtain its version before importing purchases');
-   const record=old?Object.fromEntries(['id','name','type','sku','category','unit','initial_quantity','current_quantity','status','unit_cost','supplier','storage_location'].map(k=>[k,old[k]??null])):{id:itemId,name:line.item_name,type:line.type,sku:line.sku,category:line.category,unit:line.unit,initial_quantity:0,current_quantity:0,status:'available'};
+   const record=old?Object.fromEntries(['id','name','type','sku','category','unit','initial_quantity','current_quantity','status','unit_cost','supplier','storage_location'].map(k=>[k,old[k]??null])):{id:itemId,name:line.item_name,type:line.type,sku:ensureItemSku(line.sku,line.item_name,line.type),category:line.category,unit:line.unit,initial_quantity:0,current_quantity:0,status:'available'};
    planned={operation:old?'update':'create',record};items.set(itemId,planned);bases.push({id:itemId,version:old?.sync_version??0});
   }else if(!line.item_id&&(planned.record.name!==line.item_name||planned.record.type!==line.type||planned.record.unit!==line.unit))throw Error('New-item lines with the same SKU/name must agree on name, type and unit');
   planned.record.current_quantity=Number(planned.record.current_quantity)+line.quantity;if(planned.operation==='create')planned.record.initial_quantity=planned.record.current_quantity;

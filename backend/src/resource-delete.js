@@ -16,7 +16,14 @@ export function createResourceDeleter({authorize=requireResourceEditor,audit=wri
   const children=await client.query('SELECT 1 FROM resources WHERE parent_resource_id=$1 LIMIT 1',[id]);
   if(children.rowCount)fail(409,'RESOURCE_FOLDER_NOT_EMPTY','Move or remove the folder contents first; no child resources have been deleted');
   await client.query("DELETE FROM record_access_grants WHERE entity_type='resource' AND entity_id=$1",[id]);
-  await client.query('DELETE FROM resources WHERE id=$1',[id]);
+  try {
+   await client.query('DELETE FROM resources WHERE id=$1',[id]);
+  } catch(error) {
+   if(error.constraint==='labos_resource_retention_hold') {
+    fail(409,'RESOURCE_RETENTION_HOLD','This file is kept by a server retention rule. Release the rule or wait for it to expire.');
+   }
+   throw error;
+  }
   const projectId=access.context?.projectId??resource.project_id??null;
   await client.query("INSERT INTO sync_tombstones(entity_type,entity_id,project_id,item_id,note_id) VALUES('resource',$1,$2,$3,$4) ON CONFLICT(entity_type,entity_id) DO UPDATE SET deleted_at=now(),project_id=EXCLUDED.project_id,item_id=EXCLUDED.item_id,note_id=EXCLUDED.note_id",[id,projectId,resource.item_id??null,resource.note_id??null]);
   const result={id,deleted:true};

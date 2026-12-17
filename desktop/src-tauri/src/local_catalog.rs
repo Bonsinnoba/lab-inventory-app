@@ -20,7 +20,7 @@ fn authorize(c:&Connection,account:&str,kind:&str,op:&str)->Result<(),String>{
         }
     }Ok(())
 }
-fn read(c:&Connection,kind:&str)->Result<Vec<Value>,String>{
+pub(crate) fn read(c:&Connection,kind:&str)->Result<Vec<Value>,String>{
     fields(kind)?;
     let raw:Option<String>=c.query_row("SELECT value FROM sync_state WHERE key=?1",[local_db::scoped_state_key(c,&format!("catalog_{kind}"))?],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
     match raw{Some(s)=>serde_json::from_str(&s).map_err(|e|e.to_string()),None=>Ok(vec![])}

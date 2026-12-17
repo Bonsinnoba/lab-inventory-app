@@ -7,8 +7,10 @@ import assert from 'node:assert/strict';
 function harness(){
   let cursor=0,current=true;const slots=[],effects=[],listeners=new Map(),calls=[];
   const sourceExports={};
+  const mediaExports={};
   const compile=name=>ts.transpileModule(readFileSync(new URL(name,import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText;
   vm.runInNewContext(compile('../lib/originalResourceSource.ts'),{exports:sourceExports,URL});
+  vm.runInNewContext(compile('../lib/download-media.ts'),{exports:mediaExports});
   const window={addEventListener:(k,f)=>listeners.set(k,f),removeEventListener:k=>listeners.delete(k),open:()=>calls.push('browser')};
   const navigator={onLine:true};const exports={};
   const modules=new Map();
@@ -18,6 +20,7 @@ function harness(){
     if(name==='@tauri-apps/api/shell')return{open:async url=>calls.push(url)};
     if(name==='../api/auth')return{captureAccountSession:()=>({accountId:'A'}),isAccountSessionCurrent:()=>current};
     if(name==='../lib/originalResourceSource')return sourceExports;
+    if(name==='../lib/download-media')return mediaExports;
     if(name==='../lib/runtime')return{isTauriRuntime:()=>true};
     if(name==='./FocusedResourceMedia')return{default:'local-media'};
     if(name==='./MediaAspectFrame'||name==='../lib/mediaFrame'){

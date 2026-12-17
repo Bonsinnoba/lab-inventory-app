@@ -21,9 +21,17 @@ export interface DownloadJob {
 export interface DownloadSettings { enabled: boolean; mode: 'manual'|'scheduled'|'always'; window_start: string; window_end: string; concurrent_downloads: number; default_quality: DownloadQuality; max_retries: number; sync_version:number; pending_sync?:boolean; sync_conflict?:boolean; }
 export interface MediaToolStatus { available: boolean; path: string; error?: string; }
 export interface MediaToolsStatus { yt_dlp: MediaToolStatus; ffmpeg: MediaToolStatus; node: MediaToolStatus; production: boolean; checked_at?:string; cached?:boolean; }
-export type DownloadQuality = 'best'|'1080p'|'720p'|'480p';
+export const downloadQualities = ['720p', '1080p', '480p', 'best', 'audio'] as const;
+export type DownloadQuality = typeof downloadQualities[number];
+export const downloadQualityLabel = (quality:string) => quality === 'audio' ? 'Audio only (MP3)' : quality === 'best' ? 'Best video quality' : quality;
 
-export function getLocalMediaUrl(id: string) { if(isTauriRuntime())return localFileUrl(id)||'';const token=getToken(); return apiUrl(`/media-downloads/${id}/media${token ? `?access_token=${encodeURIComponent(token)}` : ''}`); }
+export function getLocalMediaUrl(id: string, download = false) {
+  if(isTauriRuntime())return localFileUrl(id)||'';
+  const token=getToken(), params=new URLSearchParams();
+  if(token)params.set('access_token',token);
+  if(download)params.set('download','true');
+  return apiUrl(`/media-downloads/${encodeURIComponent(id)}/media${params.size ? `?${params}` : ''}`);
+}
 export function getLocalThumbnailUrl(id: string) { const token=getToken(); return apiUrl(`/media-downloads/${id}/thumbnail${token ? `?access_token=${encodeURIComponent(token)}` : ''}`); }
 export async function getDownloadJobs(): Promise<DownloadJob[]> {
   if(isTauriRuntime()){const snapshot=await readDownloadSnapshot();if(!snapshot.snapshot_complete&&!snapshot.jobs.length)throw new Error('Download queue has not been synchronized to this PC');return snapshot.jobs;}
@@ -40,7 +48,7 @@ export async function queueVideoDownload(resource_id:string, quality?:DownloadQu
   const r=await apiFetch('/media-downloads/queue',{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':identity.key},body:JSON.stringify(payload)});
   // Keep identity on every failure (including timeout, throttling and lost JSON).
   // Deliberately changed payloads get another identity; retrying unchanged does not.
-  if(!r.ok)throw new Error(await getApiErrorMessage(r,'Failed to queue video download'));
+  if(!r.ok)throw new Error(await getApiErrorMessage(r,'Failed to queue media download'));
   const result=await r.json();
   if(!result?.id||result.resource_id!==resource_id)throw new Error('Invalid download receipt; retry with the saved request identity');
   if(!isAccountSessionCurrent(session))throw new Error('Account changed while queuing download');

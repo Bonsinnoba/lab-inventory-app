@@ -40,6 +40,34 @@ fn finance_workbook_is_atomic_retryable_and_preserved_as_pending(){
     assert!(finance_import(&mut c,&rows,"[]",A,&local_db::new_uuid()).is_err());
 }
 #[test]
+fn finance_workbook_accepts_webview_number_round_trip_and_rejects_changed_amounts() {
+    let mut c = fixture();
+    c.execute("UPDATE local_users SET permissions_json=?1", [json!([
+        "finance.import", "finance.view", "finance.view_sensitive", "finance.edit"
+    ]).to_string()]).unwrap();
+    let key = local_db::scoped_state_key(&c, "finance_transactions_state").unwrap();
+    let saved = json!({"id": I, "direction": "expense", "type": "other", "amount": 59.0, "date": "2026-11-18"});
+    c.execute("INSERT INTO sync_state(key,value) VALUES(?1,?2)", params![key, json!([saved]).to_string()]).unwrap();
+    let mut before = saved.clone();
+    before["amount"] = json!(59);
+    assert_ne!(saved, before);
+    let mut edited = before.clone();
+    edited["date"] = json!("2026-09-18");
+    let rows = json!([{"operation": "update", "record": edited, "expected_before": before}]).to_string();
+    let change_id = local_db::new_uuid();
+
+    let mut stale = before.clone();
+    stale["amount"] = json!(58);
+    let stale_base = json!([stale]).to_string();
+    assert!(finance_import(&mut c, &rows, &stale_base, A, &change_id).unwrap_err().contains("Finance changed"));
+    assert_eq!(cached_rows(&c, "finance_transactions_state").unwrap(), vec![saved]);
+
+    let base = json!([before]).to_string();
+    assert_eq!(finance_import(&mut c, &rows, &base, A, &change_id).unwrap()["updated"], 1);
+    assert_eq!(cached_rows(&c, "finance_transactions_state").unwrap()[0]["date"], "2026-09-18");
+    assert_eq!(c.query_row("SELECT COUNT(*) FROM sync_outbox", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+}
+#[test]
 fn mixed_import_is_one_immutable_batch_and_native_retry_is_noop(){
     let mut c=fixture();let before=base(&c);let new=local_db::new_uuid();let change=local_db::new_uuid();let rows=rows(&new).to_string();
     assert_eq!(import_rows(&mut c,&rows,&before,A,&change).unwrap(),json!({"imported":2,"created":1,"updated":1}));

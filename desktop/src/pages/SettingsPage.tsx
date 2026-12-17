@@ -1,3 +1,9 @@
+import StorageSettings from '../components/StorageSettings';
+import {isTauriRuntime} from '../lib/runtime';
+import { scrollWithinPanel } from '../lib/scrollWithinPanel';
+import ReaderSettings from '../components/ReaderSettings';
+import SessionPolicySettings from '../components/SessionPolicySettings';
+import LabIdentitySettings from '../components/LabIdentitySettings';
 import AppearanceBackground from '../components/AppearanceBackground';
 import { useEffect, useState } from 'react';
 import RecoverySettings from '../components/RecoverySettings';
@@ -14,6 +20,9 @@ const secondaryButtonClass = 'inline-flex items-center justify-center gap-2 px-4
 export default function SettingsPage() {
   const { theme, setMode, setColor } = useTheme();
   const [storedUser,setProfileUser] = useState(getStoredUser);
+  const admin=storedUser?.role==='admin';
+  const showStorage=isTauriRuntime()||admin;
+  const sections = ['profile', ...(admin ? ['laboratory'] : []), 'appearance', 'reading', ...(showStorage ? ['storage'] : []), 'security', ...(admin ? ['sessions', 'ai', 'recovery'] : [])];
   useEffect(()=>{const changed=()=>setProfileUser(getStoredUser());window.addEventListener('labos-user-updated',changed);return()=>window.removeEventListener('labos-user-updated',changed);},[]);
   const [displayName, setDisplayName] = useState(storedUser?.display_name || '');
   const [email, setEmail] = useState(storedUser?.email || '');
@@ -33,16 +42,16 @@ export default function SettingsPage() {
   const colorThemes: ColorTheme[] = ['default', 'red', 'yellow', 'green', 'purple', 'orange', 'pink', 'violet', 'silver', 'gold'];
   const themeColors: Record<ColorTheme, string> = { default: '#3B82F6', red: '#EF4444', yellow: '#F59E0B', green: '#10B981', purple: '#8B5CF6', orange: '#F97316', pink: '#EC4899', violet: '#7C3AED', silver: '#9CA3AF', gold: '#D97706' };
   useEffect(() => {
-    const sections = ['profile', 'appearance', 'security', ...(storedUser?.role==='admin'?['ai','recovery']:[])].map((id) => document.getElementById(id)).filter(Boolean) as HTMLElement[];
+    const targets = sections.map((id) => document.getElementById(id)).filter(Boolean) as HTMLElement[];
     const observer = new IntersectionObserver((entries) => {
       const visible = entries.filter((entry) => entry.isIntersecting).sort((a, b) => b.intersectionRatio - a.intersectionRatio);
       if (visible[0]) setActiveSection(visible[0].target.id);
     }, { threshold: [0.2, 0.5, 0.8], rootMargin: '-8% 0px -55% 0px' });
-    sections.forEach((section) => observer.observe(section));
+    targets.forEach((section) => observer.observe(section));
     return () => observer.disconnect();
-  }, []);
+  }, [admin, showStorage]);
 
-  const scrollToSection = (id: string) => { setActiveSection(id); document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  const scrollToSection = (id: string) => { setActiveSection(id); scrollWithinPanel(document.getElementById(id), { smooth: true }); };
 
   const saveProfile = async (event: React.FormEvent) => {
     event.preventDefault();if(profileNeedsReview){setProfileError('Review the saved profile version before applying your entered values');return;} setProfileMessage(''); setProfileError(''); setSavingProfile(true);
@@ -71,7 +80,7 @@ export default function SettingsPage() {
       <div className="grid lg:grid-cols-[220px_1fr] gap-8">
         <aside className="hidden lg:block">
           <nav className="sticky top-6 space-y-1 text-sm" aria-label="Settings sections">
-            {(storedUser?.role==='admin'?['profile', 'appearance', 'security', 'ai','recovery']:['profile', 'appearance', 'security']).map((section) => <button key={section} type="button" onClick={() => scrollToSection(section)} aria-current={activeSection === section ? 'location' : undefined} className={`block w-full text-left px-3 py-2.5 border-l-2 rounded-r-sm transition-colors focus:outline-none focus:ring-2 focus:ring-accent/40 ${activeSection === section ? 'bg-surface-raised border-accent text-text-primary font-medium' : 'border-transparent text-text-secondary hover:bg-surface-raised/60 hover:text-text-primary'}`}>{section==='ai'?'AI & Models':section[0].toUpperCase() + section.slice(1)}</button>)}
+            {sections.map((section) => <button key={section} type="button" onClick={() => scrollToSection(section)} aria-current={activeSection === section ? 'location' : undefined} className={`block w-full text-left px-3 py-2.5 border-l-2 rounded-r-sm transition-colors focus:outline-none focus:ring-2 focus:ring-accent/40 ${activeSection === section ? 'bg-surface-raised border-accent text-text-primary font-medium' : 'border-transparent text-text-secondary hover:bg-surface-raised/60 hover:text-text-primary'}`}>{section==='ai'?'AI & Models':section[0].toUpperCase() + section.slice(1)}</button>)}
           </nav>
         </aside>
 
@@ -88,17 +97,21 @@ export default function SettingsPage() {
             </form>
           </section>
 
+          {admin && storedUser && <LabIdentitySettings key={storedUser.id} accountId={storedUser.id} />}
+
           <section id="appearance" className="scroll-mt-6 bg-surface border border-border rounded-md p-5 md:p-6">
             <div className="flex items-start gap-3 mb-5"><div className="w-9 h-9 rounded-sm bg-accent/10 text-accent flex items-center justify-center shrink-0"><Palette size={18} /></div><div><h3 className="font-semibold">Appearance</h3><p className="text-sm text-text-secondary mt-1">Adjust the workspace to suit your environment.</p></div></div>
             <div className="space-y-6 max-w-2xl"><div><label className="block text-sm text-text-secondary mb-2">Mode</label><div className="flex gap-2"><button type="button" onClick={() => setMode('light')} aria-pressed={theme.mode === 'light'} className={`${theme.mode === 'light' ? buttonClass : secondaryButtonClass}`}><Sun size={16} />Light</button><button type="button" onClick={() => setMode('dark')} aria-pressed={theme.mode === 'dark'} className={`${theme.mode === 'dark' ? buttonClass : secondaryButtonClass}`}><Moon size={16} />Dark</button></div></div><div><label className="block text-sm text-text-secondary mb-2">Accent color</label><div className="flex flex-wrap gap-2" role="group" aria-label="Accent color"><span className="sr-only">Current accent: {themeNames[theme.color]}</span>{colorThemes.map((color) => <button key={color} type="button" onClick={() => setColor(color)} aria-label={themeNames[color]} aria-pressed={!theme.customAccent && theme.color === color} title={themeNames[color]} className={`w-9 h-9 rounded-sm flex items-center justify-center transition-transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:ring-offset-2 focus:ring-offset-surface ${!theme.customAccent && theme.color === color ? 'ring-2 ring-accent' : 'ring-1 ring-border'}`} style={{ backgroundColor: themeColors[color] }}>{!theme.customAccent && theme.color === color && <span className="w-3 h-3 rounded-full bg-white shadow-sm" />}</button>)}</div></div></div>
           <AppearanceBackground/>
           </section>
 
+          <ReaderSettings/>
+          <StorageSettings admin={admin} accountId={storedUser?.id}/>
           <section id="security" className="scroll-mt-6 bg-surface border border-border rounded-md p-5 md:p-6">
             <div className="flex items-start gap-3 mb-5"><div className="w-9 h-9 rounded-sm bg-accent/10 text-accent flex items-center justify-center shrink-0"><Shield size={18} /></div><div><h3 className="font-semibold">Security</h3><p className="text-sm text-text-secondary mt-1">Change your password. Your current password is required.</p></div></div>
             <form onSubmit={savePassword} className="space-y-4 max-w-md"><label className="block text-sm text-text-secondary">Current password<input type="password" value={currentPassword} onChange={(event) => { setCurrentPassword(event.target.value); setPasswordMessage(''); setPasswordError(''); }} minLength={8} required autoComplete="current-password" className={`${inputClass} mt-1`} /></label><label className="block text-sm text-text-secondary">New password<input type="password" value={newPassword} onChange={(event) => { setNewPassword(event.target.value); setPasswordMessage(''); setPasswordError(''); }} minLength={8} maxLength={128} required autoComplete="new-password" className={`${inputClass} mt-1`} /></label><label className="block text-sm text-text-secondary">Confirm new password<input type="password" value={confirmPassword} onChange={(event) => { setConfirmPassword(event.target.value); setPasswordMessage(''); setPasswordError(''); }} minLength={8} maxLength={128} required autoComplete="new-password" className={`${inputClass} mt-1`} /></label><div className="flex flex-wrap items-center gap-3"><button type="submit" disabled={savingPassword} className={buttonClass}>{savingPassword ? 'Updating…' : 'Update password'}</button>{passwordError && <span role="alert" className="text-sm text-status-danger">{passwordError}</span>}{passwordMessage && <span role="status" className="text-sm text-status-ok">{passwordMessage}</span>}</div></form>
           </section>
-          {storedUser?.role==='admin'&&<><AiSettings/><RecoverySettings/></>}
+          {storedUser?.role==='admin'&&<><SessionPolicySettings/><AiSettings/><RecoverySettings/></>}
         </main>
       </div>
     </div>

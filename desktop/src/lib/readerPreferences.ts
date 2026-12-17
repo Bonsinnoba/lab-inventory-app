@@ -1,0 +1,5 @@
+export const READER_PREFERENCES_KEY='labos.reader-preferences.v1';
+export const readerDefaults={speechRate:1,voiceURI:'',routineToasts:false,viewerHeaders:true,viewerAspect:'auto',viewerFit:'contain',wrapCode:true};
+export type ReaderPreferences=typeof readerDefaults;
+export function getReaderPreferences():ReaderPreferences{try{const p=JSON.parse(localStorage.getItem(READER_PREFERENCES_KEY)||'{}');return {speechRate:typeof p.speechRate==='number'&&p.speechRate>=.6&&p.speechRate<=1.6?p.speechRate:1,voiceURI:typeof p.voiceURI==='string'?p.voiceURI:'',routineToasts:p.routineToasts===true,viewerHeaders:p.viewerHeaders!==false,viewerAspect:['auto','16/9','4/3','1/1','9/16'].includes(p.viewerAspect)?p.viewerAspect:'auto',viewerFit:p.viewerFit==='cover'?'cover':'contain',wrapCode:p.wrapCode!==false};}catch{return {...readerDefaults};}}
+export function saveReaderPreferences(value:ReaderPreferences){localStorage.setItem(READER_PREFERENCES_KEY,JSON.stringify(value));window.dispatchEvent(new Event('labos-reader-preferences'));}

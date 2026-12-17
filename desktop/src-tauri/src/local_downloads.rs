@@ -205,7 +205,7 @@ fn validate_settings(patch:&Value)->Result<(),String>{
         if !FIELDS.contains(&key.as_str()){return Err(format!("Unknown download setting: {key}"))}
         let valid=match key.as_str(){
             "enabled"=>value.is_boolean(),"mode"=>matches!(value.as_str(),Some("manual"|"scheduled"|"always")),
-            "default_quality"=>matches!(value.as_str(),Some("best"|"1080p"|"720p"|"480p")),
+            "default_quality"=>matches!(value.as_str(),Some("best"|"1080p"|"720p"|"480p"|"audio")),
             "concurrent_downloads"=>value.as_i64().map(|n|(1..=3).contains(&n)).unwrap_or(false),
             "max_retries"=>value.as_i64().map(|n|(0..=4).contains(&n)).unwrap_or(false),
             _=>value.as_str().map(|s|{let parts:Vec<_>=s.split(':').collect();parts.len()==2&&parts.iter().all(|p|p.len()==2&&p.bytes().all(|b|b.is_ascii_digit()))&&parts[0].parse::<u32>().unwrap_or(99)<24&&parts[1].parse::<u32>().unwrap_or(99)<60}).unwrap_or(false),
@@ -275,7 +275,7 @@ fn validate_control(action:&str,patch:&Value)->Result<(),String>{
     if action!="edit"&&!object.is_empty(){return Err("Only edit actions accept a patch".into())}
     for (key,value) in object{
         let valid=match key.as_str(){
-            "quality"=>matches!(value.as_str(),Some("best"|"1080p"|"720p"|"480p")),
+            "quality"=>matches!(value.as_str(),Some("best"|"1080p"|"720p"|"480p"|"audio")),
             "priority"=>value.as_i64().map(|n|(-100..=100).contains(&n)).unwrap_or(false),
             "status"=>matches!(value.as_str(),Some("queued"|"scheduled")),
             "scheduled_for"=>value.is_null()||value.is_string(),
@@ -325,7 +325,7 @@ fn queue_in_transaction(tx:&rusqlite::Transaction<'_>,account:&str,resource_id:&
     let current=view(&tx,account)?;
     if let Some(job)=current["jobs"].as_array().unwrap().iter().find(|j|j["resource_id"]==resource_id&&matches!(j["status"].as_str(),Some("queued"|"scheduled"|"downloading"|"paused"))){return Ok(job.clone());}
     let quality=quality.unwrap_or_else(||current["settings"]["default_quality"].as_str().unwrap_or("720p").to_string());
-    if !["best","1080p","720p","480p"].contains(&quality.as_str()){return Err("Invalid download quality".into())}
+    if !["best","1080p","720p","480p","audio"].contains(&quality.as_str()){return Err("Invalid download quality".into())}
     if let Some(at)=&scheduled_for{let valid:bool=tx.query_row("SELECT julianday(?1) IS NOT NULL",[at],|r|r.get(0)).map_err(|e|e.to_string())?;if !valid{return Err("Invalid download schedule".into())}}
     let id=local_db::new_uuid();
     enqueue(&tx,account,"resource_download_job",&id,&json!({"resource_id":resource_id,"quality":quality,"scheduled_for":scheduled_for}))?;

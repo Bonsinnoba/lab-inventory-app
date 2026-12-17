@@ -79,9 +79,18 @@ export async function getSystemHealth(): Promise<any> {
   if(!r.ok) throw new Error(data?.error||'System health check failed'); return data;
 }
 
-export async function downloadLabosExport(): Promise<void> {
-  const r=await apiFetch('/system/export');
+export async function downloadLabosExport(compressed = false): Promise<void> {
+  const owner = captureAccountSession();
+  if (!owner) throw new Error('Sign in to export LabOS records.');
+  const r=await apiFetch(compressed ? '/system/export?format=gzip' : '/system/export', {}, compressed ? {timeoutMs:125000} : undefined);
   if(!r.ok) throw new Error(await getApiErrorMessage(r,'Export is available to administrators only'));
-  const blob=await r.blob(); const url=URL.createObjectURL(blob); const a=document.createElement('a');
-  a.href=url; a.download=`labos-export-${new Date().toISOString().slice(0,10)}.json`; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+  if(compressed && !r.headers.get('content-type')?.startsWith('application/gzip')){
+    await r.body?.cancel();
+    throw new Error('This server does not support compressed exports yet.');
+  }
+  const blob=await r.blob();
+  if (!isAccountSessionCurrent(owner)) throw new Error('Your sign-in changed before the export finished.');
+  const url=URL.createObjectURL(blob); const a=document.createElement('a');
+  const extension=r.headers.get('content-type')?.startsWith('application/gzip') ? '.json.gz' : '.json';
+  a.href=url; a.download=`labos-export-${new Date().toISOString().slice(0,10)}${extension}`; document.body.appendChild(a); a.click(); a.remove(); URL.revokeObjectURL(url);
 }

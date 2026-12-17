@@ -1,7 +1,7 @@
 import {readFileSync} from 'node:fs';import vm from 'node:vm';import ts from 'typescript';import test from 'node:test';import assert from 'node:assert/strict';
 function workspace(allowed){
  const exports={},calls=[];vm.runInNewContext(ts.transpileModule(readFileSync(new URL('./MediaManager.tsx',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,jsx:ts.JsxEmit.ReactJSX}}).outputText,{exports,require:name=>{
- if(name==='react/jsx-runtime')return{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};if(name==='react-router-dom')return{Link:'link'};if(name==='lucide-react')return{};if(name==='./DailyUsePanel')return{default:'daily-panel'};throw Error(name);
+ if(name==='react/jsx-runtime')return{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})};if(name==='react-router-dom')return{Link:'link'};if(name==='lucide-react')return{};if(name==='./DailyUsePanel')return{default:'daily-panel'};if(name==='../lib/scrollWithinPanel')return{scrollWithinPanel:()=>{}};throw Error(name);
  }});return{render:open=>exports.default({open,onOpenMusic:()=>calls.push('music'),canManageDownloads:allowed}),calls};
 }
 function nodes(node){if(!node||typeof node!=='object')return[];return[node,...[node.props?.children].flat(Infinity).flatMap(nodes)];}

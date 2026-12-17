@@ -3,6 +3,8 @@ import { hasPermission, transactionResponseProjection, canReadSensitiveFinance }
 import { writeAuditLog } from '../middleware/audit.js';
 import { requireProjectEditForTransaction, requireExistingTransactionProjectEdit, requireExistingTransactionProjectDelete } from '../middleware/project-transaction-boundary.js';
 import { pool } from '../db.js';
+import {getProjectAccess} from '../middleware/project-access.js';
+import {linkPurchaseSupplier,purchaseSupplier} from '../transaction-suppliers.js';
 
 const router = Router();
 
@@ -20,7 +22,7 @@ router.get('/', hasPermission('finance.view'), async (req, res) => {
   if (from) { values.push(from); conditions.push(`t.date >= $${values.length}`); }
   if (to) { values.push(to); conditions.push(`t.date <= $${values.length}`); }
   const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
-  const columns = sensitive ? 't.*, i.name AS item_name, p.name AS project_name, fs.name AS funding_source_name, bp.label AS budget_period_label' : 't.id,t.type,t.direction,t.amount,t.date,t.vendor,t.notes,t.item_id,t.project_id,t.logged_by,t.created_at,i.name AS item_name,p.name AS project_name';
+  const columns = sensitive ? 't.*, i.name AS item_name, p.name AS project_name, fs.name AS funding_source_name, bp.label AS budget_period_label' : 't.id,t.type,t.direction,t.amount,t.date,t.vendor,t.supplier_id,t.notes,t.item_id,t.project_id,t.logged_by,t.created_at,i.name AS item_name,p.name AS project_name';
   const sensitiveJoins = sensitive ? 'LEFT JOIN funding_sources fs ON t.funding_source_id = fs.id LEFT JOIN budget_periods bp ON t.budget_period_id = bp.id' : '';
   try { const result = await pool.query(`SELECT ${columns} FROM transactions t LEFT JOIN items i ON t.item_id = i.id LEFT JOIN projects p ON t.project_id = p.id ${sensitiveJoins} ${where} ORDER BY t.date DESC, t.created_at DESC`, values); res.setHeader('Cache-Control','no-store'); res.json(result.rows); }
   catch (err) { console.error(err); res.status(500).json({ error: err.message || 'Failed to fetch transactions' }); }
@@ -39,11 +41,41 @@ router.get('/summary', hasPermission('finance.view'), async (req, res) => {
 const expenseTypes = ['purchase', 'repair', 'replacement', 'project_expense', 'other']; const incomeTypes = ['donation', 'investment', 'grant', 'lab_allocation', 'other_income']; const requiresFundingSource = ['donation', 'investment', 'grant'];
 
 router.post('/', async (req, res, next) => { const { direction } = req.body; const requiredPermission = direction === 'income' ? 'finance.create_income' : direction === 'expense' ? 'finance.create_expense' : null; if (!requiredPermission) return res.status(400).json({ error: 'direction must be income or expense' }); return hasPermission(requiredPermission)(req, res, next); }, requireProjectEditForTransaction, async (req, res) => {
-  const { type, direction, amount, date, vendor, notes, item_id, project_id, funding_source_id, budget_period_id } = req.body;
+  const { type, direction, amount, date, vendor, notes, item_id, project_id, funding_source_id, budget_period_id, supplier_id } = req.body;
   if (!type || !direction || amount === undefined) return res.status(400).json({ error: 'type, direction, and amount are required' }); if (amount <= 0) return res.status(400).json({ error: 'amount must be greater than 0' });
   if (direction === 'expense' && !expenseTypes.includes(type)) return res.status(400).json({ error: `'${type}' is not a valid type for an expense transaction` }); if (direction === 'income' && !incomeTypes.includes(type)) return res.status(400).json({ error: `'${type}' is not a valid type for an income transaction` }); if (direction === 'income' && requiresFundingSource.includes(type) && !funding_source_id) return res.status(400).json({ error: `funding_source_id is required for type '${type}'` }); if (funding_source_id && !(await pool.query('SELECT id FROM funding_sources WHERE id = $1', [funding_source_id])).rowCount) return res.status(400).json({ error: 'funding_source_id references a non-existent funding source' }); if (direction === 'expense' && type === 'project_expense' && !project_id) return res.status(400).json({ error: 'project_id is required for project_expense transactions' });
   if (budget_period_id) { const period = await pool.query('SELECT id, start_date, end_date FROM budget_periods WHERE id = $1', [budget_period_id]); if (!period.rowCount) return res.status(400).json({ error: 'budget_period_id references a non-existent budget period' }); const txDate = date || new Date().toISOString().slice(0, 10), { start_date, end_date } = period.rows[0]; if (start_date && txDate < String(start_date).slice(0, 10)) return res.status(400).json({ error: 'transaction date is before the selected budget period' }); if (end_date && txDate > String(end_date).slice(0, 10)) return res.status(400).json({ error: 'transaction date is after the selected budget period' }); } else if (date) { const matching = await pool.query(`SELECT id FROM budget_periods WHERE (start_date IS NULL OR start_date <= $1::date) AND (end_date IS NULL OR end_date >= $1::date) ORDER BY start_date DESC NULLS LAST`, [date]); if (matching.rowCount === 1) req.body.budget_period_id = matching.rows[0].id; }
-  try { const result = await pool.query(`INSERT INTO transactions (type, direction, amount, date, vendor, notes, item_id, project_id, logged_by, funding_source_id, budget_period_id) VALUES ($1,$2,$3,COALESCE($4, CURRENT_DATE),$5,$6,$7,$8,$9,$10,$11) RETURNING *`, [type, direction, amount, date ?? null, vendor ?? null, notes ?? null, item_id ?? null, project_id ?? null, req.user?.userId || null, funding_source_id ?? null, budget_period_id ?? req.body.budget_period_id ?? null]); await writeAuditLog({ req, action: 'CREATE', entityType: 'transaction', entityId: result.rows[0].id, newValue: result.rows[0] }); res.status(201).json(transactionResponseProjection(result.rows[0],req.permissions)); } catch (err) { console.error(err); res.status(500).json({ error: err.message || 'Failed to create transaction' }); }
+  try {
+    const supplier = supplier_id == null ? null : await purchaseSupplier(pool,supplier_id,{direction,type},req.permissions);
+    const result = await pool.query(`INSERT INTO transactions (type, direction, amount, date, vendor, notes, item_id, project_id, logged_by, funding_source_id, budget_period_id, supplier_id)
+      VALUES ($1,$2,$3,COALESCE($4, CURRENT_DATE),$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *`,
+      [type,direction,amount,date??null,supplier?.name??vendor??null,notes??null,item_id??null,project_id??null,req.user.userId,
+       funding_source_id??null,budget_period_id??req.body.budget_period_id??null,supplier?.id??null]);
+    await writeAuditLog({req,action:'CREATE',entityType:'transaction',entityId:result.rows[0].id,newValue:result.rows[0]});
+    res.status(201).json(transactionResponseProjection(result.rows[0],req.permissions));
+  } catch (error) {
+    if(!error.status)console.error(error);
+    res.status(error.status||500).json({error:{code:error.code,message:error.status?error.message:'Failed to create transaction'}});
+  }
+});
+
+router.patch('/:id/supplier', hasPermission('finance.view'), hasPermission('finance.edit'), async (req,res) => {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const {rows:[current]} = await client.query('SELECT * FROM transactions WHERE id=$1 FOR UPDATE',[req.params.id]);
+    if (!current) throw Object.assign(new Error('Transaction not found'),{status:404});
+    if (current.project_id && !['edit','admin'].includes((await getProjectAccess(current.project_id,req.user,client)).access)) {
+      throw Object.assign(new Error('Project edit access is required.'),{status:403});
+    }
+    const updated=await linkPurchaseSupplier(client,current,req.body??{},req.permissions);
+    await writeAuditLog({req,action:'UPDATE',entityType:'transaction',entityId:updated.id,oldValue:current,newValue:updated,client,required:true});
+    await client.query('COMMIT');
+    res.json(transactionResponseProjection(updated,req.permissions));
+  } catch (error) {
+    await client.query('ROLLBACK').catch(()=>{});
+    res.status(error.status||500).json({error:{code:error.code,message:error.status?error.message:'Unable to link this supplier.'}});
+  } finally {client.release();}
 });
 
 router.put('/:id', hasPermission('finance.edit'), requireExistingTransactionProjectEdit, async (req, res) => {

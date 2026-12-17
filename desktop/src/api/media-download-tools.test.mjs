@@ -8,7 +8,7 @@ const report={checked_at:'2026-10-14T12:00:00.000Z',production:false,yt_dlp:{ava
 function load(options={}){
   const calls=[],exports={};
   const code=ts.transpileModule(readFileSync(new URL('./mediaDownloads.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(code,{exports,require:p=>{
+  vm.runInNewContext(code,{exports,URLSearchParams,require:p=>{
     if(p==='../lib/runtime')return{isTauriRuntime:()=>!options.browser};
     if(p==='./auth')return{getToken:()=> 'test-token'};
     if(p==='./resource-uploads')return{localFileUrl:()=>options.localUrl??null};

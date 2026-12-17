@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, Check, Clock, History, MessageSquare, RefreshCw, Users } from 'lucide-react';
 import { getActivity, getNotifications, markAllNotificationsRead, markNotificationRead } from '../api/collaboration';
 import Pagination, { usePagination } from '../components/Pagination';
+import { useBackgroundPollingPaused } from '../lib/backgroundPolling';
 
 function prettyEntity(type:string){return type.replace(/_/g,' ');}
 function activityText(a:any){return `${a.actor_username||'System'} ${prettyEntity(a.action).toLowerCase()} ${prettyEntity(a.entity_type)}`;}
@@ -11,8 +12,9 @@ function LoadingRows(){return <div aria-busy="true" aria-label="Loading collabor
 export default function CollaborationPage() {
   const manualRefresh=useManualRefresh();
   const qc=useQueryClient();
-  const activity=useQuery({queryKey:['collaboration-activity'],queryFn:()=>getActivity(60),refetchInterval:30000});
-  const notifications=useQuery({queryKey:['notifications'],queryFn:()=>getNotifications(),refetchInterval:30000});
+  const pollingPaused=useBackgroundPollingPaused();
+  const activity=useQuery({queryKey:['collaboration-activity'],queryFn:()=>getActivity(60),refetchInterval:pollingPaused?false:30000,refetchOnReconnect:!pollingPaused,refetchOnWindowFocus:!pollingPaused});
+  const notifications=useQuery({queryKey:['notifications'],queryFn:()=>getNotifications(),refetchInterval:pollingPaused?false:30000,refetchOnReconnect:!pollingPaused,refetchOnWindowFocus:!pollingPaused});
   const read=useMutation({mutationFn:markNotificationRead,onSuccess:()=>qc.invalidateQueries({queryKey:['notifications']})});
   const readAll=useMutation({mutationFn:markAllNotificationsRead,onSuccess:()=>qc.invalidateQueries({queryKey:['notifications']})});
   // A failed permission/lease read must not keep rendering the previous account's

@@ -17,3 +17,9 @@ test('late scans cannot resurrect removed rows or attach old-revision proofs',()
   assert.equal(result[0].local_file_available,false);assert.equal(result[0].local_copy,undefined);
  }
 });
+test('a server revision change preserves a device release without advertising local bytes',()=>{
+ const [result]=merge([{...row,updated_at:'new-revision'}],[{...row,local_file_available:true,
+  local_copy:{state:'released',verified_bytes:0,size_bytes:null}}]);
+ assert.equal(result.local_copy.state,'released');
+ assert.equal(result.local_file_available,false);
+});

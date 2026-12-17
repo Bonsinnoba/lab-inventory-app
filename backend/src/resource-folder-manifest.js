@@ -1,5 +1,5 @@
 import {pool} from './db.js';
-import {requireResourceRead} from './middleware/resource-access.js';
+import {readableResourceRows,requireResourceRead} from './middleware/resource-access.js';
 const fail=message=>{throw Object.assign(Error(message),{status:409,code:'RESOURCE_FOLDER_MANIFEST_INVALID'});};
 function location(value){if(typeof value!=='string')fail('Folder path is unavailable');const path=value.replace(/\\/g,'/').replace(/\/$/,'');if(!path||path.length>1024||path.split('/').some(part=>!part||part==='.'||part==='..'||/[\x00-\x1f\x7f:]/.test(part)))fail('Folder contains an invalid path; existing files are preserved');return path;}
 export function resourceFolderManifest(root,rows){
@@ -37,7 +37,7 @@ export async function getResourceFolderManifest(req,res){
    UNION ALL SELECT r.*,d.depth+1,d.visited||r.id FROM resources r JOIN descendants d ON r.parent_resource_id=d.id WHERE d.depth<31 AND NOT r.id=ANY(d.visited)
   ) SELECT d.*,CASE WHEN depth=31 THEN EXISTS(SELECT 1 FROM resources c WHERE c.parent_resource_id=d.id) ELSE FALSE END AS truncated FROM descendants d LIMIT 10001`,[root.id])).rows;
   if(rows.length>10000||rows.some(row=>row.truncated))fail('Folder exceeds the supported listing size or nesting depth');
-  const visible=[];for(const row of rows){const allowed=await requireResourceRead(row.id,req.user);if(allowed.ok)visible.push(row);else if(allowed.status!==403&&allowed.status!==404)fail('Folder ancestry requires review');}
+  const visible=await readableResourceRows(rows,req.user,{onInvalid:()=>fail('Folder ancestry requires review')});
   // A child must not be exposed through a missing/hidden canonical ancestor.
   const ids=new Set([root.id,...visible.map(row=>row.id)]);const complete=visible.filter(row=>ids.has(row.parent_resource_id));
   return res.json(resourceFolderManifest(root,complete));

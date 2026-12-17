@@ -4,6 +4,8 @@ import {requireProjectWorkAuthority} from './project-work-authority.js';
 import {writeAuditLog} from './middleware/audit.js';
 import {catalogUuid} from './catalog-sync.js';
 import {validateProposalGraph,proposalDigest} from './assistant-proposal-contract.js';
+import {requireProjectReviewAuthority} from './project-review-authority.js';
+import {applyProjectReviewDecision} from './project-review-decision.js';
 const fail=(status,code,message)=>{throw Object.assign(new Error(message),{status,code});};
 
 export async function proposalAuthority(client,user,graph,accept=false){
@@ -13,7 +15,7 @@ export async function proposalAuthority(client,user,graph,accept=false){
  if(!actor?.is_active||!credentialVersionMatches(user,actor))fail(401,'SESSION_REVOKED','Sign in again before working with proposals');
  const permissions=work?.permissions||await getUserPermissions(user.userId,actor.role,{client,lock:true});
  if(graph.target.mode==='new'&&!permissions.has('projects.create'))fail(403,'PROPOSAL_CREATE_REQUIRED','Project create permission required');
- if(accept&&(graph.tasks.length||graph.experiments.length)&&!permissions.has('projects.edit'))fail(403,'PROPOSAL_EDIT_REQUIRED','Project edit permission required for planned work');
+ if(accept&&(graph.target.mode==='new'||graph.tasks.length||graph.experiments.length)&&!permissions.has('projects.edit'))fail(403,'PROPOSAL_EDIT_REQUIRED','Project edit permission required to submit a new plan or add planned work');
  return {...user,role:actor.role};
 }
 export async function authorizeProposalChange(client,change,user){
@@ -57,6 +59,11 @@ export async function applyProposalChange(client,change,user,applyEntity){
   if((await client.query(`SELECT 1 FROM ${table} WHERE id=$1`,[record.id])).rowCount)fail(409,'PROPOSAL_ID_COLLISION','A proposed identifier already exists; preserve the draft and create a separate proposal');
   const result=await applyEntity(client,{entity_type:type,entity_id:record.id,operation:'create',payload:{record}},actor);
   await writeAuditLog({req:{user:actor},actorUserId:user.userId,action:'assistant:accepted_create',entityType:type,entityId:record.id,newValue:result,metadata:{proposal_id:id,approval_change_id:change.change_id,project_id:projectId,human_confirmed:true},client,required:true});
+ }
+ if(graph.target.mode==='new'){
+  const project=(await client.query('SELECT * FROM projects WHERE id=$1 FOR UPDATE',[projectId])).rows[0];
+  await requireProjectReviewAuthority(client,project,actor,'submit');
+  await applyProjectReviewDecision(client,project,{user:actor},'submit','Submitted from an accepted Assistant plan.');
  }
  const accepted=(await client.query("UPDATE assistant_proposals SET state='accepted',revision=revision+1,accepted_change_id=$2,updated_at=now() WHERE id=$1 RETURNING revision",[id,change.change_id])).rows[0];
  return {id,revision:accepted.revision,state:'accepted',project_id:projectId,graph_digest:digest,applied:{projects:graph.target.mode==='new'?1:0,tasks:graph.tasks.length,experiments:graph.experiments.length,links:graph.links.length}};

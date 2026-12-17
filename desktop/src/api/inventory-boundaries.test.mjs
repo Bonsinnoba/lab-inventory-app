@@ -4,6 +4,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {applyInventoryRaw} from '../../../backend/src/inventory-apply.js';
 const id='20000000-0000-4000-8000-000000000001';
 const initial=[{id,name:'Stock',type:'component',status:'available',current_quantity:10,initial_quantity:10,updated_at:'2026-01-01T00:00:00Z'}];
 function load(invoke,fetch,{token='test',online=true,signedIn=true}={}){
@@ -46,6 +47,33 @@ test('all inventory writes carry their exact base and captured account',async()=
   const writes=[];const c=load(async(command,args)=>{if(command==='get_local_inventory_snapshot')return JSON.stringify(initial);writes.push({command,...args});});
   for(const action of actions(c.api))await action();assert.equal(writes.length,6);
   for(const write of writes){assert.equal(write.input.expected_account_id,'a');assert.deepEqual(JSON.parse(write.input.expected_snapshot_json),initial);assert.ok(write.input.change_id);}
+  assert.equal(c.requests(),0);
+});
+test('formatted item information survives the offline snapshot and sync patch, including clearing it',async()=>{
+  const writes=[];
+  let snapshot=[{...initial[0],condition_notes:'Connector repaired'}];
+  let serverItem={...snapshot[0]};
+  const c=load(async (command,args)=>{
+    if(command==='get_local_inventory_snapshot')return JSON.stringify(snapshot);
+    assert.equal(command,'save_local_snapshot_with_sync');
+    snapshot=JSON.parse(args.input.snapshot_json);
+    const payload={...JSON.parse(args.input.payload_json),inventory_protocol:2};
+    writes.push({entity_type:'item',entity_id:id,operation:'update',payload});
+  }, undefined, {online:false,token:'local:offline'});
+  const markdown='## Connections\n\n| Pin | Function |\n| --- | --- |\n| 1 | **Ground** |';
+  const client={query:async(sql,values)=>{
+    if(sql.startsWith('SELECT'))return{rowCount:1,rows:[serverItem]};
+    assert.match(sql,/^UPDATE items SET reference_markdown=\$1,updated_at=now\(\) WHERE id=\$2 RETURNING \*$/);
+    assert.equal(values[1],id);
+    serverItem={...serverItem,reference_markdown:values[0]};
+    return{rowCount:1,rows:[serverItem]};
+  }};
+  for(const value of [markdown,null]){
+    await c.api.updateItem(id,{reference_markdown:value});
+    assert.equal((await c.api.getItem(id)).reference_markdown,value);
+    assert.equal((await applyInventoryRaw(client,writes.at(-1),'a')).reference_markdown,value);
+    assert.equal(serverItem.condition_notes,'Connector repaired');
+  }
   assert.equal(c.requests(),0);
 });
 test('account change during snapshot read cannot queue an edit',async()=>{

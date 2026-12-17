@@ -9,7 +9,7 @@ function harness(){
   const react={useMemo:fn=>fn(),useState:initial=>{
     const index=slot++;state[index]??=initial;
     return[state[index],value=>{state[index]=value;}];
-  },useRef:()=>({current:{scrollIntoView(){}}})};
+  },useRef:()=>({current:null})};
   const cache=new Map();
   function load(url){
     if(cache.has(url.href))return cache.get(url.href);

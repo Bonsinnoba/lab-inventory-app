@@ -1,8 +1,8 @@
-use crate::{local_auth,local_db,local_resources,local_resource_uploads};
+use crate::{local_auth,local_db,local_resource_edits,local_resources,local_resource_uploads};
 use rusqlite::{params,Connection,OptionalExtension,TransactionBehavior};
 use serde_json::{json,Value};
 use sha2::{Digest,Sha256};
-use std::{fs::{self},io::{Read,Write},path::{Path,PathBuf},process::{Command,Stdio},sync::atomic::{AtomicUsize,Ordering},time::{Duration,Instant}};
+use std::{fs::{self},io::{Read,Write},path::{Path,PathBuf},process::{Command,Stdio},sync::{atomic::{AtomicUsize,Ordering},Mutex},time::{Duration,Instant}};
 use tauri::AppHandle;
 #[cfg(not(debug_assertions))]
 use tauri::Manager;
@@ -34,8 +34,13 @@ mod process_job{
 
 const FILE_LIMIT:usize=16*1024*1024;
 const HTML_LIMIT:usize=4*1024*1024;
-const MIME:&str="application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+pub(crate) const MIME:&str="application/vnd.openxmlformats-officedocument.wordprocessingml.document";
 static ACTIVE:AtomicUsize=AtomicUsize::new(0);
+// Reuse the last conversion when a preview opens in the editor. The caller
+// still verifies the session, readable file and current revision before reuse.
+#[derive(PartialEq)]
+struct PreviewKey { account:String, session:[u8;32], resource:String, digest:[u8;32] }
+static LAST_PREVIEW:Mutex<Option<(PreviewKey,Value)>>=Mutex::new(None);
 struct Slot;
 impl Drop for Slot{fn drop(&mut self){ACTIVE.fetch_sub(1,Ordering::SeqCst);}}
 fn slot()->Result<Slot,String>{ACTIVE.fetch_update(Ordering::SeqCst,Ordering::SeqCst,|n|if n<2{Some(n+1)}else{None}).map(|_|Slot).map_err(|_|"DOCX conversion is busy. Retry shortly.".into())}
@@ -141,15 +146,88 @@ mod tests{
 }
 
 fn schema(c:&Connection)->Result<(),String>{local_resource_uploads::schema(c)?;c.execute_batch("CREATE TABLE IF NOT EXISTS local_docx_copy_requests(account_id TEXT NOT NULL,request_id TEXT NOT NULL,source_id TEXT NOT NULL,source_revision TEXT NOT NULL,html_sha256 TEXT NOT NULL,resource_id TEXT NOT NULL,PRIMARY KEY(account_id,request_id));").map_err(err)}
-fn source(c:&Connection,account:&str,session:&str,id:&str,revision:Option<&str>)->Result<local_resources::LocalResource,String>{
+pub(crate) fn is_docx(record:&local_resources::LocalResource)->bool {
+    record.kind=="file" && record.file_type=="document" && record.original_filename.as_deref().unwrap_or(&record.name).to_lowercase().ends_with(".docx")
+}
+fn session_guard(c:&Connection,account:&str,session:&str)->Result<(),String>{
     local_db::require_sync_account(c,account)?;
     let current:String=c.query_row("SELECT session_token FROM local_session WHERE id=1",[],|r|r.get(0)).map_err(err)?;
     if current!=session{return Err("Session changed during DOCX conversion".into())}
+    Ok(())
+}
+fn matching_docx(c:&Connection,account:&str,session:&str,id:&str,revision:Option<&str>)->Result<local_resources::LocalResource,String>{
+    session_guard(c,account,session)?;
     let record=local_resources::read_resources(c)?.into_iter().find(|r|r.id==id).ok_or("DOCX is unavailable on this PC")?;
-    crate::resource_dependencies::require_editor_access(c,&record)?;
-    if record.kind!="file"||record.file_type!="document"||!record.original_filename.as_deref().unwrap_or(&record.name).to_lowercase().ends_with(".docx"){return Err("Only DOCX resources are supported".into())}
-    if revision.is_some_and(|r|r!=record.updated_at){return Err("The DOCX source changed; reopen it before saving. Your original is unchanged.".into())}
+    if record.kind!="file"||!record.original_filename.as_deref().unwrap_or(&record.name).to_lowercase().ends_with(".docx"){
+        return Err("Only DOCX resources are supported".into());
+    }
+    if revision.is_some_and(|r|r!=record.updated_at){return Err("The Word document changed. Refresh Resources and reopen it.".into())}
     Ok(record)
+}
+
+fn source(c:&Connection,account:&str,session:&str,id:&str,revision:Option<&str>)->Result<local_resources::LocalResource,String>{
+    let record=matching_docx(c,account,session,id,revision)?;
+    crate::resource_dependencies::require_editor_access(c,&record)?;
+    if !is_docx(&record){return Err("Only DOCX resources are supported for editing".into())}
+    Ok(record)
+}
+
+fn generate_docx(app:&AppHandle,html:String)->Result<Vec<u8>,String> {
+    let bytes=convert(app,2,html.into_bytes())?;
+    if bytes.len()>FILE_LIMIT || !bytes.starts_with(b"PK\x03\x04") {return Err("Invalid generated DOCX".into())}
+    Ok(bytes)
+}
+
+#[tauri::command]
+pub async fn save_local_docx_edit(app:AppHandle,expected_account_id:String,expected_session_token:String,resource_id:String,expected_revision:String,html:String)->Result<local_resources::LocalResource,String> {
+    tauri::async_runtime::spawn_blocking(move||{
+        let c=local_db::open_local_connection(&app)?;
+        let record=source(&c,&expected_account_id,&expected_session_token,&resource_id,Some(&expected_revision))?;
+        local_resource_edits::editable_base(&c,&record,&expected_revision)?;
+        let original=local_resource_uploads::resolved_file(&app,&c,&resource_id)?.0;
+        drop(c);
+        let bytes=generate_docx(&app,html)?;
+        let mut c=local_db::open_local_connection(&app)?;
+        local_resource_edits::schema(&c)?;
+        let tx=c.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+        let record=source(&tx,&expected_account_id,&expected_session_token,&resource_id,Some(&expected_revision))?;
+        local_resource_edits::editable_base(&tx,&record,&expected_revision)?;
+        if local_resource_uploads::resolved_file(&app,&tx,&resource_id)?.0!=original {
+            return Err("DOCX changed while saving. Reopen it before applying your edits.".into());
+        }
+        let change=uuid::Uuid::new_v4().to_string();
+        let target=local_resource_uploads::file_path(&app,&expected_account_id,&change)?;
+        fs::create_dir_all(target.parent().unwrap()).map_err(err)?;
+        crate::working_store::write_new(&target,&bytes).map_err(err)?;
+        let digest=local_resource_uploads::hash_file(&target)?;
+        let record=local_resource_edits::publish(&tx,&expected_account_id,&change,record,bytes.len() as u64,&digest,"docx")?;
+        session_guard(&tx,&expected_account_id,&expected_session_token)?;
+        tx.commit().map_err(err)?;
+        Ok(record)
+    }).await.map_err(err)?
+}
+
+#[tauri::command]
+pub async fn create_local_docx(app:AppHandle,expected_account_id:String,expected_session_token:String,filename:String,html:String)->Result<local_resources::LocalResource,String> {
+    tauri::async_runtime::spawn_blocking(move||{
+        if !filename.to_lowercase().ends_with(".docx") || filename.contains(['/', '\\']) {
+            return Err("Use a file name ending in .docx".into());
+        }
+        let c=local_db::open_local_connection(&app)?;
+        session_guard(&c,&expected_account_id,&expected_session_token)?;
+        local_auth::require_local_permission(&c,"resources.create")?;
+        drop(c);
+        let bytes=generate_docx(&app,html)?;
+        let staged=local_resource_uploads::begin_local_resource_upload(app.clone(),expected_account_id.clone(),expected_session_token.clone(),
+            json!({"original_filename":filename,"mime_type":MIME,"size_bytes":bytes.len()}))?;
+        let change=staged["change_id"].as_str().ok_or("DOCX staging did not return an identity")?;
+        let chunk_size=staged["chunk_bytes"].as_u64().filter(|&size|size>0).ok_or("Invalid staged DOCX chunk size")? as usize;
+        for (index,chunk) in bytes.chunks(chunk_size).enumerate() {
+            local_resource_uploads::write_local_resource_upload_chunk(app.clone(),expected_account_id.clone(),expected_session_token.clone(),
+                change.to_owned(),(index*chunk_size) as u64,chunk.to_vec())?;
+        }
+        local_resource_uploads::finish_local_resource_upload(app,expected_account_id,expected_session_token,change.to_owned())
+    }).await.map_err(err)?
 }
 fn prior(c:&Connection,account:&str,request:&str,id:&str,revision:&str,digest:&str)->Result<Option<local_resources::LocalResource>,String>{
     let saved:Option<(String,String,String,String)>=c.query_row("SELECT source_id,source_revision,html_sha256,resource_id FROM local_docx_copy_requests WHERE account_id=?1 AND request_id=?2",params![account,request],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).optional().map_err(err)?;
@@ -160,16 +238,36 @@ fn prior(c:&Connection,account:&str,request:&str,id:&str,revision:&str,digest:&s
 pub async fn read_local_docx(app:AppHandle,expected_account_id:String,expected_session_token:String,resource_id:String,expected_revision:Option<String>)->Result<Value,String>{
     tauri::async_runtime::spawn_blocking(move||{
         let c=local_db::open_local_connection(&app)?;
-        let record=source(&c,&expected_account_id,&expected_session_token,&resource_id,expected_revision.as_deref())?;
-        let (path,_,size)=local_resource_uploads::resolved_file(&app,&c,&resource_id)?;
+        local_auth::require_local_permission(&c,"resources.view")?;
+        let record=matching_docx(&c,&expected_account_id,&expected_session_token,&resource_id,expected_revision.as_deref())?;
+        let (path,_,size)=local_resource_uploads::resolved_file(&app,&c,&resource_id)
+            .map_err(|_|"A verified Word file copy is not available on this PC. Retry when the file has synced.")?;
         if size>FILE_LIMIT as u64{return Err("DOCX previews support files up to 16 MiB".into())}
         let bytes=bounded(&path,FILE_LIMIT)?;if bytes.len() as u64!=size{return Err("Local DOCX file is incomplete".into())}drop(c);
-        let output=convert(&app,1,bytes)?;
-        if output.len()>HTML_LIMIT+256*1024{return Err("DOCX preview result exceeds its limit".into())}
-        let value:Value=serde_json::from_slice(&output).map_err(err)?;
-        if value["html"].as_str().filter(|s|s.len()<=HTML_LIMIT).is_none()||value["messages"].as_array().filter(|m|m.len()<=100).is_none(){return Err("Invalid DOCX preview".into())}
-        let c=local_db::open_local_connection(&app)?;source(&c,&expected_account_id,&expected_session_token,&resource_id,Some(&record.updated_at))?;
-        if local_resource_uploads::resolved_file(&app,&c,&resource_id)?.0!=path{return Err("DOCX file changed while opening".into())}Ok(value)
+        let key=PreviewKey{account:expected_account_id.clone(),session:Sha256::digest(expected_session_token.as_bytes()).into(),
+            resource:resource_id.clone(),digest:Sha256::digest(&bytes).into()};
+        let cached=LAST_PREVIEW.lock().ok().and_then(|mut cache|{
+            if cache.as_ref().is_some_and(|(previous,_)|previous.session!=key.session||previous.account!=key.account){*cache=None;}
+            cache.as_ref().filter(|(previous,_)|previous==&key).map(|(_,value)|value.clone())
+        });
+        let value=match cached{
+            Some(value)=>value,
+            None=>{
+                let output=convert(&app,1,bytes)?;
+                if output.len()>HTML_LIMIT+256*1024{return Err("DOCX preview result exceeds its limit".into())}
+                let value:Value=serde_json::from_slice(&output).map_err(err)?;
+                if value["html"].as_str().filter(|s|s.len()<=HTML_LIMIT).is_none()||value["messages"].as_array().filter(|m|m.len()<=100).is_none(){return Err("Invalid DOCX preview".into())}
+                value
+            }
+        };
+        let c=local_db::open_local_connection(&app)?;
+        local_auth::require_local_permission(&c,"resources.view")?;
+        matching_docx(&c,&expected_account_id,&expected_session_token,&resource_id,Some(&record.updated_at))?;
+        if local_resource_uploads::resolved_file(&app,&c,&resource_id)?.0!=path{return Err("DOCX file changed while opening".into())}
+        if let Ok(mut cache)=LAST_PREVIEW.lock(){
+            if !cache.as_ref().is_some_and(|(previous,_)|previous==&key){*cache=Some((key,value.clone()));}
+        }
+        Ok(value)
     }).await.map_err(err)?
 }
 
