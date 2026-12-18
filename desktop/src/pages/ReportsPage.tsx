@@ -1,9 +1,11 @@
+import { useCallback, useState } from 'react';
 import {useManualRefresh} from '../hooks/useManualRefresh';
 import { useQuery } from '@tanstack/react-query';
 import { CartesianGrid, Cell, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis, ZAxis } from 'recharts';
 import { Download, FileBarChart, Printer, RefreshCw } from 'lucide-react';
 import { getReportsOverview, type ReportCount } from '../api/reports';
 import { buildReportsCsv } from '../api/reports-export';
+import { buildReportsSvg, reportsSvgToPng, type FinanceExportSection } from '../api/reports-visual-export';
 import type { ReadState } from '../api/read-availability';
 import ReadAvailabilityNotice from '../components/ReadAvailabilityNotice';
 import FinanceBreakdownReports from '../components/FinanceBreakdownReports';
@@ -29,6 +31,10 @@ function Loading(){return <div className="p-4 md:p-6 max-w-[1400px] mx-auto spac
 export default function ReportsPage() {
   const manualRefresh=useManualRefresh();
   const reports=useQuery({queryKey:['reports-overview'],queryFn:getReportsOverview});
+  const [financeExport,setFinanceExport]=useState<FinanceExportSection[]>([]);
+  const [visualExportBusy,setVisualExportBusy]=useState(false);
+  const [exportError,setExportError]=useState('');
+  const receiveFinanceExport=useCallback((sections:FinanceExportSection[])=>setFinanceExport(sections),[]);
   if(reports.isLoading)return <Loading/>;
   if(reports.error||!reports.data)return <div className="p-4 md:p-6 max-w-[1400px] mx-auto min-h-full flex items-center justify-center">
     <div className="bg-surface border border-border rounded-md p-6 max-w-md w-full text-center" role="alert">
@@ -45,6 +51,17 @@ export default function ReportsPage() {
     const link=document.createElement('a');link.href=url;link.download=`labos-report-${new Date().toISOString().slice(0,10)}.csv`;
     link.click();setTimeout(()=>URL.revokeObjectURL(url),0);
   };
+  const exportVisual=async(format:'svg'|'png')=>{
+    setVisualExportBusy(true);setExportError('');
+    try{
+      const svg=buildReportsSvg(data,financeExport,new Date(data.generated_at));
+      const blob=format==='svg'?new Blob([svg],{type:'image/svg+xml;charset=utf-8'}):await reportsSvgToPng(svg);
+      const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;
+      link.download=`labos-report-${new Date(data.generated_at).toISOString().slice(0,10)}.${format}`;
+      link.click();setTimeout(()=>URL.revokeObjectURL(url),0);
+    }catch(error){setExportError(error instanceof Error?error.message:'Could not export this report.');}
+    finally{setVisualExportBusy(false);}
+  };
   return <div className="p-4 md:p-6 max-w-[1400px] mx-auto space-y-6">
     <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
       <div className="min-w-0 flex-1 basis-64"><h1 className="page-title font-ui">Reports & Analytics</h1>
@@ -53,14 +70,17 @@ export default function ReportsPage() {
         <button type="button" onClick={()=>manualRefresh.refresh(()=>reports.refetch())} disabled={manualRefresh.refreshing} aria-label="Refresh reports" className="ui-button ui-button-sm disabled:opacity-50"><RefreshCw size={13} aria-hidden="true" className={manualRefresh.refreshing?'animate-spin':''}/>Refresh</button>
         <button type="button" onClick={()=>window.print()} className="ui-button ui-button-sm"><Printer size={13} aria-hidden="true"/>Print</button>
         <button type="button" onClick={exportCsv} className="ui-button ui-button-sm ui-button-primary"><Download size={13} aria-hidden="true"/>Export CSV</button>
+        <button type="button" onClick={()=>void exportVisual('svg')} disabled={visualExportBusy} className="ui-button ui-button-sm disabled:opacity-50"><Download size={13} aria-hidden="true"/>Export SVG</button>
+        <button type="button" onClick={()=>void exportVisual('png')} disabled={visualExportBusy} className="ui-button ui-button-sm disabled:opacity-50"><Download size={13} aria-hidden="true"/>{visualExportBusy?'Preparing PNG…':'Export PNG'}</button>
       </div>
     </header>
+    {exportError&&<p role="alert" className="text-sm text-status-danger">{exportError}</p>}
     <ReadAvailabilityNotice availability={data.availability}/>
     <div className="grid grid-cols-2 md:grid-cols-5 gap-3">{metrics.map(([label,key])=><div key={key} className="bg-surface border border-border rounded-md p-4">
       <div className="text-xs text-text-secondary">{label}</div><div className="text-2xl font-mono mt-1">{state(key)==='available'?data[key].reduce((n,row)=>n+row.count,0):'—'}</div>
       {state(key)!=='available'&&<div className="text-xs text-status-warning mt-1">{state(key)==='partial'?'Incomplete total':'Unavailable'}</div>}
     </div>)}</div>
-    <FinanceBreakdownReports />
+    <FinanceBreakdownReports onExportData={receiveFinanceExport}/>
     <div className="grid lg:grid-cols-2 gap-5">
       <Chart title="Projects by status" description="Projects visible in this view." data={data.projects} state={state('projects')}/>
       <Chart title="Tasks by status" description="Open and completed work." data={data.tasks} state={state('tasks')}/>

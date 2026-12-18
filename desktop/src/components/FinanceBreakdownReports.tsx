@@ -1,4 +1,4 @@
-import {useMemo,useState} from 'react';
+import {useEffect,useMemo,useState} from 'react';
 import {useQuery} from '@tanstack/react-query';
 import {Link} from 'react-router-dom';
 import {captureAccountSession,getCurrentPermissions,getStoredUser,isAccountSessionCurrent} from '../api/auth';
@@ -11,6 +11,7 @@ import {recordDestination} from '../lib/recordLinks';
 import {isTauriRuntime} from '../lib/runtime';
 import Pagination,{usePagination} from './Pagination';
 import RecordDetailsDialog from './RecordDetailsDialog';
+import type { FinanceExportSection } from '../api/reports-visual-export';
 
 const dateField='mt-1 block w-full min-w-0 rounded-sm border border-border bg-bg px-2.5 py-1.5 text-sm';
 const money=(value:number|null)=>value===null?'—':formatCedis(value);
@@ -46,7 +47,7 @@ function BreakdownTransactions({kind,group,onClose}:{kind:string;group:FinanceBr
   </RecordDetailsDialog>;
 }
 
-export default function FinanceBreakdownReports(){
+export default function FinanceBreakdownReports({onExportData}:{onExportData?:(sections:FinanceExportSection[])=>void}){
   const accountId=getStoredUser()?.id;
   const access=useQuery({queryKey:['current-permissions'],queryFn:getCurrentPermissions});
   const canView=!!accountId&&!access.error&&access.data?.includes('finance.view')===true;
@@ -73,6 +74,14 @@ export default function FinanceBreakdownReports(){
     new Map((canViewIncome&&!sources.isError?sources.data??[]:[]).map(record=>[record.id,record.name])),
     new Map((canViewSuppliers&&!suppliers.isError?suppliers.data??[]:[]).map(record=>[record.id,record.name])),
   ),[transactions.data,canViewIncome,canViewSuppliers,sources.data,sources.isError,suppliers.data,suppliers.isError]);
+  useEffect(()=>{
+    if(!onExportData)return;
+    if(!canView||invalid||transactions.isPending||transactions.isError){onExportData([]);return;}
+    const sections:FinanceExportSection[]=[];
+    if(canViewIncome)sections.push({title:'Income by source',from,to,groups:groups.income.map(item=>({label:item.label,count:item.rows.length,total:item.total}))});
+    sections.push({title:'Spending by vendor',from,to,groups:groups.expense.map(item=>({label:item.label,count:item.rows.length,total:item.total}))});
+    onExportData(sections);
+  },[onExportData,canView,canViewIncome,invalid,from,to,transactions.isPending,transactions.isError,groups]);
   if(!canView)return null;
   const group=selected&&groups[selected.kind].find(entry=>entry.key===selected.key);
   return <section aria-label="Transaction breakdowns" className="space-y-3">
