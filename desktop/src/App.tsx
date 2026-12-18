@@ -43,6 +43,7 @@ import ReauthenticationGate from './components/ReauthenticationGate';
 import {installQueryAvailability,lockQueryAvailability,unlockQueryAvailability} from './lib/queryAvailability';
 import CommandPalette from "./components/CommandPalette";
 import ComponentDecoderWindow from "./components/ComponentDecoderWindow";
+import { WiringWindowsProvider } from './components/WiringWindows';
 const LabIntelligencePage = lazy(() => import("./pages/LabIntelligencePage"));
 const DownloadsPage = lazy(() => import("./pages/DownloadsPage"));
 import { getToken, setToken, removeToken, getStoredUser, setStoredUser, removeStoredUser, getCurrentUser, getCurrentPermissions, logout, captureAccountSession, isAccountSessionCurrent, DESKTOP_REAUTH_REQUIRED } from "./api/auth";
@@ -353,7 +354,7 @@ function AppContent() {
 
   return (
     <Suspense fallback={<div className="h-full min-h-48 flex items-center justify-center text-sm text-text-secondary" role="status" aria-live="polite">Loading workspace…</div>}>
-      <>
+      <WiringWindowsProvider key={user?.id ?? 'workspace'}>
       <div className="app-shell flex h-full w-full min-w-0 min-h-0 overflow-hidden text-text-primary">
         <Sidebar user={user} permissions={permissions} onLogout={handleLogout} />
         <MobileDrawer open={mobileMenuOpen} onClose={() => setMobileMenuOpen(false)} user={user} onLogout={handleLogout} />
@@ -446,7 +447,7 @@ function AppContent() {
       )}
             <CommandPalette open={commandPaletteOpen} onClose={() => setCommandPaletteOpen(false)} />
       {reauthenticating&&workspaceOwner&&<ReauthenticationGate owner={workspaceOwner} onLogin={handleLoginSuccess} notice={signInNotice}/>}
-      </>
+      </WiringWindowsProvider>
     </Suspense>
   );
 }
