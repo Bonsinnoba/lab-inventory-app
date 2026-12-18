@@ -28,7 +28,7 @@ fn guard(c:&Connection,account:&str,session:Option<&str>,id:&str)->Result<local_
 }
 fn markdown(record:&local_resources::LocalResource)->bool{
     let name=record.original_filename.as_deref().unwrap_or(&record.name).to_lowercase();
-    record.kind=="file"&&record.file_type=="text"&&(name.ends_with(".md")||name.ends_with(".markdown"))
+    record.kind=="file"&&record.file_type=="text"&&(name.ends_with(".md")||name.ends_with(".markdown")||name.ends_with(".wiring.json"))
 }
 
 fn pdf(record:&local_resources::LocalResource)->bool{

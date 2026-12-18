@@ -21,7 +21,7 @@ router.use(resourceUploadsRouter);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 } });
 
 function extension(resource) { return path.extname(resource.original_filename || resource.name || '').toLowerCase(); }
-function isMarkdownResource(resource) { const name = (resource.original_filename || resource.name || '').toLowerCase(); return resource.file_type === 'text' && (name.endsWith('.md') || name.endsWith('.markdown')); }
+function isMarkdownResource(resource) { const name = (resource.original_filename || resource.name || '').toLowerCase(); return resource.file_type === 'text' && (name.endsWith('.md') || name.endsWith('.markdown') || name.endsWith('.wiring.json')); }
 function isDocxResource(resource) { return resource.file_type === 'document' && extension(resource) === '.docx'; }
 function isPdfResource(resource) { return resource.file_type === 'pdf' && extension(resource) === '.pdf'; }
 

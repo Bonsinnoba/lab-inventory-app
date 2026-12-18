@@ -107,7 +107,7 @@ pub fn begin_local_resource_upload(app:AppHandle,expected_account_id:String,expe
     let now:String=tx.query_row("SELECT strftime('%Y-%m-%dT%H:%M:%fZ','now')",[],|r|r.get(0)).map_err(err)?;
     let mime=metadata["mime_type"].as_str().unwrap_or("application/octet-stream").to_string();
     let ext=name.rsplit('.').next().unwrap_or("").to_lowercase();
-    let kind=if mime.starts_with("image/"){ "image" }else if mime.starts_with("video/")||["mp4","webm","mov","mkv","avi","m4v"].contains(&ext.as_str()){ "video" }else if mime.starts_with("audio/"){ "audio" }else if ext=="pdf"{"pdf"}else if ["txt","md"].contains(&ext.as_str()){"text"}else if ["doc","docx","odt","rtf"].contains(&ext.as_str()){"document"}else{"other"};
+    let kind=if mime.starts_with("image/"){ "image" }else if mime.starts_with("video/")||["mp4","webm","mov","mkv","avi","m4v"].contains(&ext.as_str()){ "video" }else if mime.starts_with("audio/"){ "audio" }else if ext=="pdf"{"pdf"}else if ["txt","md"].contains(&ext.as_str())||name.to_lowercase().ends_with(".wiring.json"){"text"}else if ["doc","docx","odt","rtf"].contains(&ext.as_str()){"document"}else{"other"};
     metadata["id"]=json!(id);metadata["kind"]=json!("file");metadata["file_type"]=json!(kind);metadata["original_filename"]=json!(name);
     if metadata["name"].as_str().unwrap_or("").trim().is_empty(){metadata["name"]=json!(name)}
     metadata["mime_type"]=json!(mime);metadata["visibility"]=json!("lab");metadata["created_at"]=json!(now);metadata["updated_at"]=json!(now);
@@ -180,7 +180,7 @@ pub fn read_local_resource_markdown(app:AppHandle,expected_account_id:String,exp
     let source=editor_source(&c,&expected_account_id,&expected_session_token,&resource_id)?;
     if expected_revision.as_ref().is_some_and(|r|*r!=source.updated_at){return Err("Resource changed; refresh before opening the editor".into())}
     let name=source.original_filename.as_deref().unwrap_or(&source.name).to_lowercase();
-    if source.kind!="file"||source.file_type!="text"||!(name.ends_with(".md")||name.ends_with(".markdown")){return Err("Only Markdown files can be opened as source text".into())}
+    if source.kind!="file"||source.file_type!="text"||!(name.ends_with(".md")||name.ends_with(".markdown")||name.ends_with(".wiring.json")){return Err("Only Markdown files can be opened as source text".into())}
     let (path,_,size)=resolved_file(&app,&c,&resource_id).map_err(|_|"A verified file copy is not available on this PC yet")?;
     if size>4*1024*1024{return Err("Markdown editor supports files up to 4 MiB".into())}
     let mut bytes=Vec::new();crate::working_store::open(&path).map_err(err)?.take(size+1).read_to_end(&mut bytes).map_err(err)?;

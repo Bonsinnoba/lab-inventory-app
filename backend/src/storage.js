@@ -46,7 +46,7 @@ export function inferFileType(mimeType, filename) {
   // kept separate from 'document' below, which covers opaque binary
   // formats (.doc/.docx/.rtf/.odt) that need a real office viewer
   // and can't be inline-previewed the same way.
-  if (['.md', '.txt'].includes(ext)) return 'text';
+  if (['.md', '.txt'].includes(ext) || String(filename || '').toLowerCase().endsWith('.wiring.json')) return 'text';
   if (['.doc', '.docx', '.rtf', '.odt'].includes(ext)) return 'document';
 
   return 'other';

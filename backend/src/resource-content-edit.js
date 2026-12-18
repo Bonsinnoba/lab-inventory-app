@@ -10,7 +10,7 @@ export function validateContentEdit(resource,record,edit){
   const name=String(resource.original_filename||resource.name).toLowerCase();
   const format=edit.format??'markdown';
   if(!['markdown','pdf','docx'].includes(format)||resource.kind!=='file')fail(400,'INVALID_RESOURCE_EDIT','Unsupported editor format');
-  if(format==='markdown'&&(resource.file_type!=='text'||!(/\.(md|markdown)$/.test(name))))fail(400,'INVALID_RESOURCE_EDIT','Source is not Markdown');
+  if(format==='markdown'&&(resource.file_type!=='text'||!(/\.(md|markdown|wiring\.json)$/.test(name))))fail(400,'INVALID_RESOURCE_EDIT','Source is not Markdown');
   if(format==='pdf'&&(resource.file_type!=='pdf'||!name.endsWith('.pdf')))fail(400,'INVALID_RESOURCE_EDIT','Source is not PDF');
   if(format==='docx'&&(resource.file_type!=='document'||!name.endsWith('.docx')))fail(400,'INVALID_RESOURCE_EDIT','Source is not DOCX');
   const limits={pdf:[5,500],docx:[4,16],markdown:[0,4]}[format];
