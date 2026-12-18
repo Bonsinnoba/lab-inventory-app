@@ -1,13 +1,15 @@
-// LabOS wiring diagram file (*.wiring.json), version 1.
+// LabOS wiring diagram file (*.wiring.json), version 1. Optional metadata fields
+// are additive: older v1 readers must retain unknown fields on parse/serialize.
 
 export type Side = 'left' | 'right' | 'top' | 'bottom';
 export type PinType = 'power' | 'ground' | 'signal';
 // type is optional: when absent it is guessed from the name.
-export interface Pin { id: string; name: string; side: Side; type?: PinType }
-export interface Board { id: string; name: string; x: number; y: number; width: number; height: number; pins: Pin[] }
+export interface Pin { id: string; name: string; side: Side; type?: PinType; voltage?: number | 'other'; functions?: string[]; number?: string | number; direction?: 'input' | 'output' | 'bidirectional' }
+export interface Board { id: string; name: string; x: number; y: number; width: number; height: number; pins: Pin[]; notes?: string; color?: string; i2cAddress?: string }
 export interface PinRef { board: string; pin: string }
 export interface Wire { id: string; from: PinRef; to: PinRef; color: string; label?: string }
-export interface WiringDiagram { format: 'labos.wiring'; version: 1; boards: Board[]; wires: Wire[] }
+export interface WiringNetMetadata { id: string; name: string; color?: string }
+export interface WiringDiagram { format: 'labos.wiring'; version: 1; boards: Board[]; wires: Wire[]; nets?: WiringNetMetadata[]; dismissedChecks?: string[] }
 
 export const MAX_BYTES = 4 * 1024 * 1024; // same limit as the current text editor
 
@@ -39,6 +41,15 @@ export function validate(value: unknown): WiringDiagram {
   // Refuse newer versions so an older app never overwrites them.
   if (d.version !== 1) fail('made by a different app version');
   if (!Array.isArray(d.boards) || !Array.isArray(d.wires)) fail('boards and wires must be lists');
+  if (d.nets !== undefined) {
+    if (!Array.isArray(d.nets)) fail('invalid net metadata');
+    const netIds = new Set<string>();
+    for (const net of d.nets) {
+      if (!isObject(net) || !isText(net.id) || !isText(net.name) || netIds.has(net.id as string) || (net.color !== undefined && (typeof net.color !== 'string' || !/^#[0-9a-f]{6}$/i.test(net.color)))) fail('invalid net metadata');
+      netIds.add(net.id as string);
+    }
+  }
+  if (d.dismissedChecks !== undefined && (!Array.isArray(d.dismissedChecks) || d.dismissedChecks.some(id => !isText(id)))) fail('invalid dismissed checks');
 
   const ids = new Set<string>();
   const claim = (id: unknown) => {
@@ -51,6 +62,9 @@ export function validate(value: unknown): WiringDiagram {
     if (!isObject(b)) fail('invalid board');
     claim(b.id);
     if (!isText(b.name)) fail('every board needs a name');
+    if (b.notes !== undefined && typeof b.notes !== 'string') fail(`bad notes on ${b.name}`);
+    if (b.color !== undefined && !(typeof b.color === 'string' && /^#[0-9a-f]{6}$/i.test(b.color))) fail(`bad colour on ${b.name}`);
+    if (b.i2cAddress !== undefined && typeof b.i2cAddress !== 'string') fail(`bad I2C address on ${b.name}`);
     if (![b.x, b.y, b.width, b.height].every(Number.isFinite) || b.width <= 0 || b.height <= 0) fail(`bad size or position on ${b.name}`);
     if (!Array.isArray(b.pins)) fail(`pins missing on ${b.name}`);
     for (const p of b.pins) {
@@ -60,6 +74,10 @@ export function validate(value: unknown): WiringDiagram {
       if (!isText(p.name)) fail(`unnamed pin on ${b.name}`);
       if (!['left', 'right', 'top', 'bottom'].includes(p.side)) fail(`bad pin side on ${b.name}`);
       if (p.type !== undefined && !['power', 'ground', 'signal'].includes(p.type)) fail(`bad pin type on ${b.name}`);
+      if (p.voltage !== undefined && !(p.voltage === 'other' || (typeof p.voltage === 'number' && Number.isFinite(p.voltage) && p.voltage > 0))) fail(`bad voltage on ${b.name}.${p.name}`);
+      if (p.functions !== undefined && (!Array.isArray(p.functions) || p.functions.some(f => !isText(f)))) fail(`bad functions on ${b.name}.${p.name}`);
+      if (p.number !== undefined && !(typeof p.number === 'string' || (typeof p.number === 'number' && Number.isFinite(p.number)))) fail(`bad pin number on ${b.name}.${p.name}`);
+      if (p.direction !== undefined && !['input', 'output', 'bidirectional'].includes(p.direction)) fail(`bad direction on ${b.name}.${p.name}`);
       pins.add(pinKey({ board: b.id, pin: p.id }));
     }
   }

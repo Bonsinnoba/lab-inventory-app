@@ -1,0 +1,52 @@
+import { wireColor, type Board, type PinRef, type WiringDiagram, type Wire } from './wiring-format.ts';
+
+const COLORS: Record<string, string> = { red: '#dc2626', blue: '#2563eb', green: '#16a34a', yellow: '#eab308', orange: '#ea580c', purple: '#9333ea', black: '#111827', white: '#f9fafb' };
+const pinKey = (ref: PinRef) => JSON.stringify([ref.board, ref.pin]);
+
+function resolveEndpoint(raw: string, boards: Board[]): { ref?: PinRef; error?: string } {
+  const matches: Array<{ board: Board; pinName: string }> = [];
+  for (const board of boards) if (raw.startsWith(`${board.name}.`)) matches.push({ board, pinName: raw.slice(board.name.length + 1) });
+  const pins = matches.flatMap(({ board, pinName }) => board.pins.filter(pin => pin.name === pinName).map(pin => ({ board, pin })));
+  if (pins.length > 1) return { error: `ambiguous endpoint “${raw}”; use a board with a unique name` };
+  if (pins.length === 1) return { ref: { board: pins[0].board.id, pin: pins[0].pin.id } };
+  if (!matches.length) return { error: `board not found for “${raw}”` };
+  return { error: `pin not found for “${raw}”` };
+}
+
+export function wiringText(diagram: WiringDiagram): string {
+  const rows = diagram.wires.map(wire => {
+    const endpoint = (ref: PinRef) => {
+      const board = diagram.boards.find(item => item.id === ref.board), pin = board?.pins.find(item => item.id === ref.pin);
+      return `${board?.name ?? ref.board}.${pin?.name ?? ref.pin}`;
+    };
+    const color = Object.entries(COLORS).find(([, hex]) => hex.toLowerCase() === wire.color.toLowerCase())?.[0] ?? wire.color;
+    return `${endpoint(wire.from)} -> ${endpoint(wire.to)}${color ? ` (${color})` : ''}`;
+  });
+  return rows.join('\n');
+}
+
+export function importWiringText(diagram: WiringDiagram, text: string, makeId: () => string = () => crypto.randomUUID()): { wires: Wire[]; issues: string[] } {
+  const wires: Wire[] = [], issues: string[] = [];
+  const existingPairs = new Set(diagram.wires.map(wire => [pinKey(wire.from), pinKey(wire.to)].sort().join('|')));
+  for (const [index, line] of text.split(/\r?\n/).entries()) {
+    const value = line.trim(); if (!value || value.startsWith('#')) continue;
+    const match = value.match(/^(.+?)\s*->\s*(.+?)(?:\s+\(([^()]*)\))?$/);
+    if (!match) { issues.push(`Line ${index + 1}: use Board.Pin -> Board.Pin (colour)`); continue; }
+    const from = resolveEndpoint(match[1].trim(), diagram.boards), to = resolveEndpoint(match[2].trim(), diagram.boards);
+    if (from.error || to.error) { issues.push(`Line ${index + 1}: ${[from.error, to.error].filter(Boolean).join('; ')}`); continue; }
+    if (pinKey(from.ref!) === pinKey(to.ref!)) { issues.push(`Line ${index + 1}: a pin cannot connect to itself`); continue; }
+    const pair = [pinKey(from.ref!), pinKey(to.ref!)].sort().join('|');
+    if (existingPairs.has(pair)) { issues.push(`Line ${index + 1}: those pins are already connected`); continue; }
+    let color: string | undefined;
+    const rawColor = match[3]?.trim();
+    if (rawColor) {
+      color = COLORS[rawColor.toLowerCase()] ?? (/^#[0-9a-f]{6}$/i.test(rawColor) ? rawColor : undefined);
+      if (!color) { issues.push(`Line ${index + 1}: unknown colour “${rawColor}”`); continue; }
+    }
+    const fromPin = diagram.boards.find(board => board.id === from.ref!.board)!.pins.find(pin => pin.id === from.ref!.pin)!;
+    const toPin = diagram.boards.find(board => board.id === to.ref!.board)!.pins.find(pin => pin.id === to.ref!.pin)!;
+    wires.push({ id: makeId(), from: from.ref!, to: to.ref!, color: color ?? wireColor(fromPin, toPin) });
+    existingPairs.add(pair);
+  }
+  return { wires, issues };
+}

@@ -1,6 +1,6 @@
 import type { Board, Side } from './wiring-format';
 
-interface Preset { name: string; width: number; pins: Partial<Record<Side, string>> } // comma-separated names, in order
+interface Preset { name: string; width: number; pins: Partial<Record<Side, string>>; notes?: string; color?: string; i2cAddress?: string } // comma-separated names, in order
 
 // Pin names follow each board's common silkscreen. Clone boards differ, so check yours and edit pins as needed.
 export const PRESETS: Preset[] = [
@@ -24,12 +24,26 @@ export const PRESETS: Preset[] = [
     right: 'GND,GND,3V3,NRST,PB11,PB10,PB1,PB0,PA7,PA6,PA5,PA4,PA3,PA2,PA1,PA0,PC15,PC14,PC13,VBAT' } },
   { name: 'HC-SR04 ultrasonic', width: 150, pins: { left: 'VCC,Trig,Echo,GND' } },
   { name: 'DHT11 / DHT22 module (3-pin)', width: 150, pins: { left: 'VCC,DATA,GND' } },
-  { name: 'SSD1306 I2C OLED', width: 150, pins: { left: 'GND,VCC,SCL,SDA' } },
-  { name: 'MPU6050 (GY-521)', width: 150, pins: { left: 'VCC,GND,SCL,SDA,XDA,XCL,AD0,INT' } },
+  { name: 'SSD1306 I2C OLED', width: 150, i2cAddress: '0x3C (some modules: 0x3D)', pins: { left: 'GND,VCC,SCL,SDA' } },
+  { name: 'MPU6050 (GY-521)', width: 150, i2cAddress: '0x68 (0x69 if AD0 is high)', pins: { left: 'VCC,GND,SCL,SDA,XDA,XCL,AD0,INT' } },
 ];
+
+function pinMetadata(name: string): Pick<Board['pins'][number], 'voltage' | 'functions' | 'direction'> {
+  const n = name.toUpperCase();
+  const voltage = /^(3V3|3\.3V|ADC_VREF)/.test(n) ? 3.3 : /^(5V|VBUS|VUSB)/.test(n) ? 5 : undefined;
+  const functions = [
+    ...(n.includes('SDA') ? ['I2C-SDA'] : []), ...(n.includes('SCL') ? ['I2C-SCL'] : []),
+    ...(n.includes('MOSI') ? ['SPI-MOSI'] : []), ...(n.includes('MISO') ? ['SPI-MISO'] : []), ...(n.includes('SCLK') ? ['SPI-SCLK'] : []),
+    ...(/(^|\()TX\d*\)?$/.test(n) || n.includes('TXD') ? ['UART-TX'] : []), ...(/(^|\()RX\d*\)?$/.test(n) || n.includes('RXD') ? ['UART-RX'] : []),
+    ...(/^(A\d+|ADC)/.test(n) ? ['ADC'] : []), ...(/^(D\d+|GPIO\d+|GP\d+)/.test(n) ? ['GPIO'] : []),
+    ...(/^(D\d+|GPIO\d+|GP\d+)/.test(n) ? ['PWM'] : []),
+  ];
+  const direction = functions.includes('UART-TX') ? 'output' : functions.includes('UART-RX') ? 'input' : functions.some(f => f.startsWith('I2C-')) ? 'bidirectional' : undefined;
+  return { ...(voltage ? { voltage } : {}), ...(functions.length ? { functions } : {}), ...(direction ? { direction } : {}) };
+}
 
 export function presetBoard(p: Preset): Board {
   const pins = (Object.entries(p.pins) as [Side, string][]).flatMap(([side, names]) =>
-    names.split(',').map((name, i) => ({ id: `${side}-${i}`, name: name.trim(), side })));
-  return { id: p.name, name: p.name, x: 0, y: 0, width: p.width, height: 100, pins };
+    names.split(',').map((name, i) => ({ id: `${side}-${i}`, name: name.trim(), side, ...pinMetadata(name.trim()) })));
+  return { id: p.name, name: p.name, x: 0, y: 0, width: p.width, height: 100, pins, ...(p.notes ? { notes: p.notes } : {}), ...(p.color ? { color: p.color } : {}), ...(p.i2cAddress ? { i2cAddress: p.i2cAddress } : {}) };
 }

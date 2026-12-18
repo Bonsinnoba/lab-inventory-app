@@ -32,7 +32,7 @@ import {useResourceServerReachable} from '../hooks/useOnlineOnlyResources';
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
 
-interface Props { resource: Resource; resources?: Resource[]; navigationIds?:string[]; outerResources?:Resource[]; folderOriginId?:string; onClose: () => void; }
+interface Props { resource: Resource; resources?: Resource[]; navigationIds?:string[]; outerResources?:Resource[]; folderOriginId?:string; onClose: () => void; onResourceSaved?: (resource: Resource) => void; }
 function extension(r: Resource) { const name=r.original_filename||r.name||''; return name.split('.').pop()?.toLowerCase()||''; }
 function isMarkdownResource(r: Resource) { const ext=extension(r); return ext==='md'||ext==='markdown'; }
 function isEditableResource(r: Resource) { const ext=extension(r); return r.kind==='file'&&!!r.updated_at&&(ext==='pdf'||isMarkdownResource(r)||ext==='docx'); }
@@ -228,5 +228,5 @@ function ViewerModal({resource,resources=[],navigationIds,outerResources,folderO
 }
 
 export default function ResourceViewerModal(props:Props){
- return /\.wiring\.json$/i.test(props.resource.original_filename||props.resource.name)?<WiringEditor key={props.resource.id} resource={props.resource} onClose={props.onClose}/>:<ViewerModal {...props}/>;
+ return /\.wiring\.json$/i.test(props.resource.original_filename||props.resource.name)?<WiringEditor key={props.resource.id} resource={props.resource} onClose={props.onClose} onResourceSaved={props.onResourceSaved}/>:<ViewerModal {...props}/>;
 }

@@ -27,6 +27,8 @@ jobs:
       - run: npm ci
       - name: BOM and Requirements regression tests
         run: node --experimental-strip-types --test src/api/operations-calculations.test.mjs
+      - name: Wiring diagram format, routing, and persistence tests
+        run: node --experimental-strip-types --test src/lib/wiring.test.mjs
       - run: npm run build
 
   backend:
@@ -48,6 +50,8 @@ jobs:
         run: npm run test:security-baseline
       - name: Reserved-stock and context regression tests
         run: node --test src/reservation-stock.test.js src/routes/context.test.js src/context-relationships.test.js src/context-evidence.test.js
+      - name: Project and resource integration regression tests
+        run: npm run test:project-integration
 
   postgres-integration:
     name: PostgreSQL migrations and schema integration

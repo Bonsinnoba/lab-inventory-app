@@ -77,27 +77,44 @@ router.get('/:id/content', async (req, res) => {
     const found = await getEditableResource(req.params.id, req.user);
     if (!found.resource) return res.status(found.status).json({ error: found.error });
     if (!isMarkdownResource(found.resource)) return res.status(400).json({ error: 'Only Markdown resources can be edited as text' });
+    if (req.query.revision) assertEditRevision(found.resource.updated_at, req.query.revision);
     const content = await fs.readFile(resolveStoragePath(found.resource.storage_path), 'utf8');
     res.type('text/plain').send(content);
-  } catch (err) { console.error(err); res.status(500).json({ error: err.message || 'Failed to read resource content' }); }
+  } catch (err) { console.error(err); res.status(err.status || 500).json({ error: err.message || 'Failed to read resource content' }); }
 });
 
 router.put('/:id/content', async (req, res) => {
+  const client = await pool.connect();
+  let stagedPath = null;
+  let commitStarted = false;
   try {
-    const found = await getEditableResource(req.params.id, req.user);
-    if (!found.resource) return res.status(found.status).json({ error: found.error });
-    const resource = found.resource;
-    if (!isMarkdownResource(resource)) return res.status(400).json({ error: 'Only Markdown resources can be edited as text' });
-    if (typeof req.body?.content !== 'string') return res.status(400).json({ error: 'content must be a string' });
-    if (Buffer.byteLength(req.body.content, 'utf8') > config.maxJsonMb * 1024 * 1024) return res.status(413).json({ error: 'Markdown content is too large' });
-    const filePath = resolveStoragePath(resource.storage_path);
-    const oldContent = await fs.readFile(filePath, 'utf8');
-    await fs.writeFile(filePath, req.body.content, 'utf8');
+    await client.query('BEGIN');
+    const locked = await client.query('SELECT * FROM resources WHERE id=$1 FOR UPDATE', [req.params.id]);
+    if (!locked.rowCount) { await client.query('ROLLBACK'); return res.status(404).json({ error: 'Resource not found' }); }
+    const resource = locked.rows[0];
+    const access = await requireLockedResourceEditor(client, resource.id, req.user);
+    if (!access.ok) { await client.query('ROLLBACK'); return res.status(access.status).json({ error: access.error }); }
+    if (!isMarkdownResource(resource)) { await client.query('ROLLBACK'); return res.status(400).json({ error: 'Only Markdown resources can be edited as text' }); }
+    if (typeof req.body?.content !== 'string') { await client.query('ROLLBACK'); return res.status(400).json({ error: 'content must be a string' }); }
+    if (typeof req.body?.expected_revision !== 'string') { await client.query('ROLLBACK'); return res.status(400).json({ error: 'expected_revision is required' }); }
+    assertEditRevision(resource.updated_at, req.body.expected_revision);
+    if (Buffer.byteLength(req.body.content, 'utf8') > config.maxJsonMb * 1024 * 1024) { await client.query('ROLLBACK'); return res.status(413).json({ error: 'Markdown content is too large' }); }
     const sizeBytes = Buffer.byteLength(req.body.content, 'utf8');
-    const result = await pool.query('UPDATE resources SET size_bytes = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2 RETURNING *', [sizeBytes, resource.id]);
-    await writeAuditLog({ req, action: 'UPDATE', entityType: 'resource', entityId: resource.id, oldValue: { content_size: Buffer.byteLength(oldContent, 'utf8') }, newValue: { content_size: sizeBytes, content_edited: true } });
-    res.json(result.rows[0]);
-  } catch (err) { console.error(err); res.status(500).json({ error: err.message || 'Failed to save Markdown content' }); }
+    const version = randomUUID();
+    stagedPath = path.join(resource.id, 'edits', version, path.basename(resource.storage_path));
+    const absolute = resolveStoragePath(stagedPath);
+    await fs.mkdir(path.dirname(absolute), { recursive: true });
+    await fs.writeFile(absolute, req.body.content, 'utf8', { flag: 'wx' });
+    const updated = await commitDocumentVersion(client, resource.id, stagedPath, sizeBytes);
+    await writeAuditLog({ req, action: 'UPDATE', entityType: 'resource', entityId: resource.id, oldValue: { content_size: Number(resource.size_bytes || 0) }, newValue: { content_size: sizeBytes, content_edited: true }, client, required: true });
+    commitStarted = true;
+    await client.query('COMMIT');
+    res.json(updated);
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    if (stagedPath && !commitStarted) await fs.rm(resolveStoragePath(stagedPath), { force: true }).catch(() => {});
+    console.error(err); res.status(err.status || 500).json({ error: err.message || 'Failed to save Markdown content' });
+  } finally { client.release(); }
 });
 
 router.get('/:id/docx', async (req, res) => {

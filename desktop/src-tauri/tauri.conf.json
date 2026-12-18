@@ -21,7 +21,8 @@
         "save": true
       },
       "window": {
-        "setTitle": true
+        "setTitle": true,
+        "print": true
       }
     },
     "systemTray": {
