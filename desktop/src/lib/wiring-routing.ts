@@ -104,4 +104,3 @@ export function wireLabelAnchor(points: RoutePoint[], label: string): RoutePoint
   const selected = candidates.sort((a, b) => Number(b.horizontal) - Number(a.horizontal) || b.length - a.length)[0];
   return { x: selected.x, y: selected.y + (selected.horizontal ? -8 : 0), rotation: selected.horizontal ? 0 : -90 };
 }
-
