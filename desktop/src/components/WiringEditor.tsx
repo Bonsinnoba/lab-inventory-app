@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type WheelEvent as ReactWheelEvent } from 'react';
+import { Grid } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { getAllResources, getResourceText, isLocalResourceRuntime, listMarkdownSavedVersions, readMarkdownSavedVersion, saveResourceText, uploadFile, type MarkdownSavedVersion, type Resource } from '../api/resources';
 import { openWiringDiagram, saveWiringDiagram } from '../api/wiring';
 import { PRESETS, presetBoard } from '../lib/wiring-presets';
 import { guessType, removeBoard, removePin, validate, wireColor, type Board, type Pin, type PinRef, type PinType, type Side, type WiringDiagram } from '../lib/wiring-format';
-import { orthogonalPath, routeWire, wireLabelAnchor, type RoutePoint } from '../lib/wiring-routing';
+import { orthogonalPath, orthogonalPathWithBridges, routeWire, wireLabelAnchor, type RoutePoint } from '../lib/wiring-routing';
 import { printWiringSvg, saveBlob, wiringCsv, wiringExportName, wiringMarkdown, wiringPng, wiringSvg } from '../lib/wiring-export';
 import { deriveWiringNets, setWiringNet, wiringChecks } from '../lib/wiring-nets';
 import { importWiringText, wiringText } from '../lib/wiring-text';
@@ -35,7 +36,7 @@ function pinPoint(b: Board, p: Pin) {
   return { x: b.x + (i + 0.5) * (w / same.length), y: b.y + (p.side === 'top' ? 0 : h), dx: 0, dy: p.side === 'top' ? -1 : 1 };
 }
 
-export default function WiringEditor({ resource, onDirtyChange, onResourceSaved }: { resource: Resource; onDirtyChange: (dirty: boolean) => void; onResourceSaved?: (resource: Resource) => void }) {
+export default function WiringEditor({ resource, onDirtyChange, onResourceSaved, onSaveReady }: { resource: Resource; onDirtyChange: (dirty: boolean) => void; onResourceSaved?: (resource: Resource) => void; onSaveReady?: (save: () => Promise<boolean>) => void }) {
   const qc = useQueryClient();
   const benchOwnerId = captureAccountSession()?.accountId ?? 'local';
   const current = useRef(resource);
@@ -48,6 +49,7 @@ export default function WiringEditor({ resource, onDirtyChange, onResourceSaved 
   const [wireId, setWireId] = useState<string | null>(null);
   const [selectedBoardIds, setSelectedBoardIds] = useState<string[]>([]);
   const [snapToGrid, setSnapToGrid] = useState(false);
+  const [showGrid, setShowGrid] = useState(() => { try { return localStorage.getItem('labos.wiring.showGrid') !== 'false'; } catch { return true; } });
   const [deleteConfirm, setDeleteConfirm] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [showMetadata, setShowMetadata] = useState(false);
@@ -66,6 +68,7 @@ export default function WiringEditor({ resource, onDirtyChange, onResourceSaved 
   const svgRef = useRef<SVGSVGElement>(null);
   const history = useRef<WiringDiagram[]>([]);
   const lastRemembered = useRef(0);
+  const editVersion = useRef(0);
   const [showList, setShowList] = useState(false);
   const [showChecks, setShowChecks] = useState(false);
   const [importDialog, setImportDialog] = useState(false);
@@ -110,13 +113,14 @@ export default function WiringEditor({ resource, onDirtyChange, onResourceSaved 
   const remember = () => { if (doc) { history.current = [...history.current.slice(-49), doc]; lastRemembered.current = Date.now(); } };
   // Quick edits in a row (typing a name) share one undo step; drags remember once when they start.
   const change = (next: WiringDiagram, record = true) => {
+    editVersion.current++;
     if (record && Date.now() - lastRemembered.current > 600) remember();
     setDoc(next); setDirty(true); setMessage('');
   };
   const undo = () => {
     const prev = history.current.pop();
     if (!prev) return;
-    setDoc(prev); setDirty(true); setFrom(null); setMessage('');
+    editVersion.current++; setDoc(prev); setDirty(true); setFrom(null); setMessage('');
     if (!prev.boards.some(b => b.id === boardId)) setBoardId(null);
     if (!prev.wires.some(w => w.id === wireId)) setWireId(null);
   };
@@ -125,16 +129,23 @@ export default function WiringEditor({ resource, onDirtyChange, onResourceSaved 
     try { await navigator.clipboard.writeText((doc?.wires ?? []).map(w => `${pinName(w.from)} -> ${pinName(w.to)}${w.label ? ` (${w.label})` : ''}`).join('\n')); setMessage('Wiring list copied'); }
     catch { setMessage('Could not copy the list'); }
   };
-  const save = async () => {
-    if (!doc || busy || !dirty) return;
+  const save = async (): Promise<boolean> => {
+    if (!doc) return false;
+    if (!dirty) return true;
+    if (busy) return false;
+    const savingVersion = editVersion.current;
     setBusy(true);
     try {
       current.current = await saveWiringDiagram(current.current, doc);
       onResourceSaved?.(current.current);
-      setDirty(false); setMessage('Saved'); qc.invalidateQueries({ queryKey: ['resources'] });
-    } catch (e: any) { setMessage(String(e.message || e)); }
-    setBusy(false);
+      const allEditsSaved = editVersion.current === savingVersion;
+      setDirty(!allEditsSaved); setMessage(allEditsSaved ? 'Saved' : 'More changes are still unsaved'); qc.invalidateQueries({ queryKey: ['resources'] });
+      return allEditsSaved;
+    } catch (e: any) { setMessage(String(e.message || e)); return false; }
+    finally { setBusy(false); }
   };
+  useEffect(() => { onSaveReady?.(save); });
+  useEffect(() => { try { localStorage.setItem('labos.wiring.showGrid', String(showGrid)); } catch { /* preference is optional */ } }, [showGrid]);
   const openHistory = async () => {
     setShowHistory(true); setHistoryError('');
     if (!isLocalResourceRuntime()) { setHistoryVersions([]); setHistoryError('Saved diagram versions are available on the authoring PC.'); return; }
@@ -346,27 +357,27 @@ export default function WiringEditor({ resource, onDirtyChange, onResourceSaved 
 
   return (
     <div ref={editorRoot} className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-bg text-text-primary">
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-border bg-surface">
-        <strong className="text-sm mr-auto truncate">{resource.name.replace(/\.wiring\.json$/i, '')}</strong>
-        <span role="status" className="text-xs text-text-secondary">{from ? 'Click a second pin, or press Esc' : unroutedWires ? `${unroutedWires} wire${unroutedWires === 1 ? '' : 's'} could not be routed; move the boards apart.` : message || (dirty ? 'Unsaved changes' : '')}</span>
-        <button className={button} disabled={!doc} onClick={() => place()}>Add board</button>
-        <button className={button} disabled={!doc || libraryBusy} onClick={() => void openBoardLibrary()}>Shared boards</button>
-        <button className={button} disabled={!doc} onClick={() => { setImportDialog(true); setImportPreview(null); }}>Import text</button>
-        <select aria-label="Standard boards" className={field} value="" disabled={!doc} onChange={e => { const p = PRESETS.find(x => x.name === e.target.value); if (p) place(presetBoard(p)); }}><option value="">Standard boards</option>{PRESETS.map(p => <option key={p.name}>{p.name}</option>)}</select>
-        {library.length > 0 && <select className={field} value="" disabled={!doc} onChange={e => place(library.find(b => b.name === e.target.value))}><option value="">My boards</option>{library.map(b => <option key={b.name}>{b.name}</option>)}</select>}
-        <button className={button} disabled={!doc} onClick={undo}>Undo</button>
-        <button className={button} disabled={!doc || (!boardId && !selectedBoardIds.length)} onClick={duplicateBoard}>Duplicate</button>
-        <button className={button} disabled={!doc || (!boardId && !selectedBoardIds.length && !wireId)} onClick={deleteSelection}>Delete</button>
-        <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={snapToGrid} onChange={e => setSnapToGrid(e.target.checked)} />Snap</label>
-        <button className={button} disabled={!doc} onClick={fitDiagram}>Fit</button>
-        <button className={button} disabled={!doc} aria-pressed={showList} onClick={() => setShowList(v => !v)}>Wiring list</button>
-        <button className={button} disabled={!doc || historyBusy} onClick={() => void openHistory()}>History</button>
-        <button className={button} disabled={!doc || !doc.wires.length} aria-pressed={showBench} onClick={() => { const nextStep = benchSteps.findIndex(step => !benchDone.includes(step.id)); setBenchIndex(nextStep < 0 ? benchSteps.length : nextStep); setShowBench(true); }}>Bench build</button>
-        <button className={button} disabled={!doc} aria-pressed={showChecks} onClick={() => setShowChecks(v => !v)}>Checks{checks.length ? ` (${checks.length})` : ''}</button>
-        <select aria-label="Export wiring diagram" className={field} value="" disabled={!doc || exportBusy} onChange={e => { void exportAction(e.target.value); e.target.value = ''; }}><option value="">{exportBusy ? 'Exporting…' : 'Export…'}</option><option value="svg">Download SVG</option><option value="png">Download PNG</option><option value="pdf">Print / save as PDF</option><option value="csv">Download CSV</option><option value="md">Download Markdown</option><option value="txt">Download wiring text</option><option value="save-svg">Save SVG to Resources</option><option value="save-csv">Save CSV to Resources</option></select>
-        <button className={button} aria-label="Zoom out" onClick={() => setZoom(z => Math.max(0.25, z - 0.2))}>−</button>
-        <button className={button} aria-label="Zoom in" onClick={() => setZoom(z => Math.min(2, z + 0.2))}>+</button>
-        <button className={button} disabled={!dirty || busy} onClick={save}>{busy ? 'Saving…' : 'Save'}</button>
+      <div className="wiring-editor-toolbar flex h-10 shrink-0 flex-nowrap items-center gap-1 overflow-x-auto border-b border-border bg-surface px-2 py-1">
+        <span role="status" className="shrink-0 max-w-40 truncate px-1 text-[10px] text-text-secondary">{from ? 'Choose second pin' : unroutedWires ? `${unroutedWires} unrouted` : message || (dirty ? 'Unsaved' : '')}</span>
+        <button className={`${button} shrink-0 whitespace-nowrap`} title="Add board" disabled={!doc} onClick={() => place()}>Add</button>
+        <button className={`${button} shrink-0 whitespace-nowrap`} title="Shared boards" disabled={!doc || libraryBusy} onClick={() => void openBoardLibrary()}>Boards</button>
+        <button className={`${button} shrink-0 whitespace-nowrap`} title="Import wiring text" disabled={!doc} onClick={() => { setImportDialog(true); setImportPreview(null); }}>Import</button>
+        <select aria-label="Standard boards" className={`${field} max-w-36 shrink-0`} value="" disabled={!doc} onChange={e => { const p = PRESETS.find(x => x.name === e.target.value); if (p) place(presetBoard(p)); }}><option value="">Standard boards</option>{PRESETS.map(p => <option key={p.name}>{p.name}</option>)}</select>
+        {library.length > 0 && <select aria-label="My boards" className={`${field} max-w-28 shrink-0`} value="" disabled={!doc} onChange={e => place(library.find(b => b.name === e.target.value))}><option value="">My boards</option>{library.map(b => <option key={b.name}>{b.name}</option>)}</select>}
+        <button className={`${button} shrink-0`} title="Undo" aria-label="Undo" disabled={!doc} onClick={undo}>Undo</button>
+        <button className={`${button} shrink-0`} title="Duplicate selected" disabled={!doc || (!boardId && !selectedBoardIds.length)} onClick={duplicateBoard}>Duplicate</button>
+        <button className={`${button} shrink-0`} title="Delete selected" disabled={!doc || (!boardId && !selectedBoardIds.length && !wireId)} onClick={deleteSelection}>Delete</button>
+        <label className="flex shrink-0 items-center gap-1 px-1 text-[10px]" title="Snap to grid"><input className="h-3 w-3" type="checkbox" checked={snapToGrid} onChange={e => setSnapToGrid(e.target.checked)} />Snap</label>
+        <button className={`${button} shrink-0`} title="Fit diagram" disabled={!doc} onClick={fitDiagram}>Fit</button>
+        <button className={`${button} shrink-0 whitespace-nowrap`} title="Wiring list" disabled={!doc} aria-pressed={showList} onClick={() => setShowList(v => !v)}>List</button>
+        <button className={`${button} shrink-0`} title="History" disabled={!doc || historyBusy} onClick={() => void openHistory()}>History</button>
+        <button className={`${button} shrink-0 whitespace-nowrap`} title="Bench build" disabled={!doc || !doc.wires.length} aria-pressed={showBench} onClick={() => { const nextStep = benchSteps.findIndex(step => !benchDone.includes(step.id)); setBenchIndex(nextStep < 0 ? benchSteps.length : nextStep); setShowBench(true); }}>Bench</button>
+        <button className={`${button} shrink-0 whitespace-nowrap`} title="Checks" disabled={!doc} aria-pressed={showChecks} onClick={() => setShowChecks(v => !v)}>Checks{checks.length ? ` (${checks.length})` : ''}</button>
+        <select aria-label="Export wiring diagram" className={`${field} max-w-24 shrink-0`} value="" disabled={!doc || exportBusy} onChange={e => { void exportAction(e.target.value); e.target.value = ''; }}><option value="">{exportBusy ? 'Exporting…' : 'Export'}</option><option value="svg">Download SVG</option><option value="png">Download PNG</option><option value="pdf">Print / save as PDF</option><option value="csv">Download CSV</option><option value="md">Download Markdown</option><option value="txt">Download wiring text</option><option value="save-svg">Save SVG to Resources</option><option value="save-csv">Save CSV to Resources</option></select>
+        <button className={`${button} shrink-0`} title="Toggle dotted background" aria-label="Toggle dotted background" aria-pressed={showGrid} onClick={() => setShowGrid(value => !value)}><Grid size={13}/></button>
+        <button className={`${button} shrink-0`} aria-label="Zoom out" title="Zoom out" onClick={() => setZoom(z => Math.max(0.25, z - 0.2))}>−</button>
+        <button className={`${button} shrink-0`} aria-label="Zoom in" title="Zoom in" onClick={() => setZoom(z => Math.min(2, z + 0.2))}>+</button>
+        <button className={`${button} shrink-0 whitespace-nowrap`} disabled={!dirty || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</button>
         {deleteConfirm && <span role="alert" className="flex items-center gap-1 text-xs">Delete selected board(s) and connected wires? <button className={button} onClick={deleteSelection}>Confirm delete</button><button className={button} onClick={() => setDeleteConfirm(false)}>Cancel</button></span>}
       </div>
       {showBench && doc && <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"><section role="dialog" aria-modal="false" aria-labelledby="wiring-bench-title" className="w-full max-w-3xl space-y-5 rounded-xl border border-border bg-surface p-6 shadow-2xl"><header className="flex items-start"><div className="mr-auto"><h2 id="wiring-bench-title" className="text-xl font-semibold">Bench build</h2><p className="mt-1 text-sm text-text-secondary">{resource.name.replace(/\.wiring\.json$/i, '')} · {completedBenchCount} of {benchSteps.length} connections complete</p></div><button className={button} onClick={() => setShowBench(false)}>Close</button></header>{benchStep ? <><div className="rounded-xl border border-border p-6"><p className="text-xs text-text-secondary">Connection {Math.min(benchIndex + 1, benchSteps.length)} of {benchSteps.length}</p><p className="my-5 text-2xl font-semibold leading-relaxed">{benchStep.instruction}</p><div className="flex items-center gap-3"><span aria-hidden className="h-6 w-6 rounded-full border border-border" style={{ backgroundColor: benchStep.color }} /><code className="text-sm">{wiringBenchColorName(benchStep.color)} · {benchStep.color}</code></div><label className="mt-6 flex items-center gap-3 text-base"><input type="checkbox" className="h-5 w-5" checked={benchDone.includes(benchStep.id)} onChange={() => toggleBenchStep(benchStep.id)} />Mark this connection complete</label></div><div className="flex items-center gap-3"><button className={button} disabled={benchIndex <= 0} onClick={() => setBenchIndex(index => Math.max(0, index - 1))}>Previous</button><button className={`${button} ml-auto`} disabled={benchIndex >= benchSteps.length || (benchIndex === benchSteps.length - 1 && !benchStep?.id)} onClick={() => setBenchIndex(index => Math.min(benchSteps.length, index + 1))}>Next</button></div></> : <div className="space-y-3 rounded-xl border border-status-success p-6"><p className="text-lg font-semibold">Build complete</p><p className="text-sm text-text-secondary">{completedBenchCount === benchSteps.length ? `All ${benchSteps.length} connections are marked complete.` : `${benchSteps.length - completedBenchCount} connections remain incomplete.`}</p><button className={button} onClick={() => { const nextStep = benchSteps.findIndex(step => !benchDone.includes(step.id)); setBenchIndex(nextStep < 0 ? 0 : nextStep); }}>{completedBenchCount === benchSteps.length ? "Review from the beginning" : "Resume next incomplete step"}</button></div>}<p role="status" className="text-xs text-text-secondary">{wakeLockAvailable ? 'Keep-awake is on.' : 'Keep-awake is unavailable in this runtime.'} {benchProgressSaved ? 'Progress is saved on this device.' : 'Progress could not be saved on this device.'} Press Esc to exit.</p></section></div>}
@@ -375,7 +386,7 @@ export default function WiringEditor({ resource, onDirtyChange, onResourceSaved 
       {showBoardLibrary && <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"><section role="dialog" aria-modal="false" aria-labelledby="wiring-library-title" className="flex max-h-[95%] w-full max-w-3xl flex-col gap-3 overflow-hidden rounded border border-border bg-surface p-4"><header className="flex items-center"><h2 id="wiring-library-title" className="mr-auto font-semibold">Shared board library</h2><button className={button} onClick={() => setShowBoardLibrary(false)}>Close</button></header><p className="text-xs text-text-secondary">This is a synced Resource file. Resource visibility and edit permissions control access; inserted boards are independent copies.</p><div className="flex gap-2"><select aria-label="Select shared board library" className={`${field} min-w-0 flex-1`} value={sharedLibrary?.id ?? ''} onChange={e => { const target = libraryResources.find(item => item.id === e.target.value); if (target) void loadBoardLibrary(target); else { setSharedLibrary(null); setSharedBoards([]); setLibraryDirty(false); } }}><option value="">Choose a library…</option>{libraryResources.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><button className={button} disabled={libraryBusy} onClick={() => void openBoardLibrary()}>Refresh</button></div>{!sharedLibrary && <div className="flex items-center gap-2"><select aria-label="Folder for new shared library" className={`${field} min-w-0 flex-1`} value={libraryFolder} onChange={e => setLibraryFolder(e.target.value)}><option value="">Create in Resources root</option>{resourceFolders.map(folder => <option key={folder.id} value={folder.id}>{folder.name}</option>)}</select><button className={button} disabled={libraryBusy} onClick={() => void createBoardLibrary()}>Create library</button></div>}{sharedLibrary && <><div className="flex flex-wrap items-center gap-2"><select aria-label="Diagram board to copy into library" className={`${field} min-w-0 flex-1`} value={libraryBoardId || boardId || ''} onChange={e => setLibraryBoardId(e.target.value)}><option value="">Choose a diagram board…</option>{doc?.boards.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select><button className={button} disabled={libraryBusy || !(doc?.boards.some(item => item.id === (libraryBoardId || boardId)))} onClick={() => addBoardToLibrary(doc?.boards.find(item => item.id === (libraryBoardId || boardId)))}>Add board</button><label className={`${button} cursor-pointer`}>Import board<input aria-label="Import single board JSON" type="file" accept="application/json,.json" className="hidden" onChange={e => { void importBoardFile(e.target.files?.[0]); e.currentTarget.value = ''; }} /></label><button className={button} disabled={!libraryDirty || libraryBusy} onClick={() => void saveBoardLibrary()}>{libraryBusy ? 'Saving…' : 'Save shared library'}</button></div><input aria-label="Search shared boards" className={field} placeholder="Search boards…" value={librarySearch} onChange={e => setLibrarySearch(e.target.value)} /><div className="min-h-0 flex-1 space-y-2 overflow-auto">{sharedBoards.filter(item => item.name.toLowerCase().includes(librarySearch.toLowerCase())).map(item => <div key={item.id} className="flex flex-wrap items-center gap-2 rounded border border-border p-2"><input aria-label="Shared board name" className={`${field} min-w-0 flex-1`} value={item.name} onChange={e => { const name = e.target.value; setSharedBoards(items => items.map(boardItem => boardItem.id === item.id ? { ...boardItem, name } : boardItem)); setLibraryDirty(true); }} /><span className="text-xs text-text-secondary">{item.pins.length} pins</span><button className={button} onClick={() => place(item)}>Insert copy</button><button className={button} onClick={() => saveBlob(new Blob([serializeSingleWiringBoard(item)], { type: 'application/json' }), `${item.name.replace(/[\\/:*?"<>|]/g, '-')}.board.json`)}>Export</button><button className={button} onClick={() => { setSharedBoards(items => items.filter(boardItem => boardItem.id !== item.id)); setLibraryDirty(true); }}>Delete</button></div>)}{!sharedBoards.length && <p className="text-xs text-text-secondary">This library has no boards yet.</p>}</div></>}{libraryMessage && <p role="status" className="text-xs text-text-secondary">{libraryMessage}</p>}</section></div>}
       <div className="flex flex-1 min-h-0">
         {!doc && message && <div role="alert" className="absolute left-1/2 top-20 z-10 w-[min(42rem,calc(100%-2rem))] -translate-x-1/2 rounded border border-status-danger bg-surface p-4 text-sm text-status-danger">Could not open this wiring diagram. It has not been changed. Close it and refresh the resource list before trying again. Details: {message}</div>}
-        <div ref={scrollRef} className="flex-1 overflow-auto" onPointerMove={e => {
+        <div ref={scrollRef} className={`wiring-canvas-viewport flex-1 overflow-auto ${showGrid ? '' : 'wiring-canvas-no-grid'}`} onPointerMove={e => {
           if (pan.current && scrollRef.current) { scrollRef.current.scrollLeft = pan.current.left - (e.clientX - pan.current.x); scrollRef.current.scrollTop = pan.current.top - (e.clientY - pan.current.y); }
         }} onPointerUp={() => { pan.current = null; }} onPointerCancel={() => { pan.current = null; }}>
           <svg ref={svgRef} width={width * zoom} height={height * zoom} viewBox={`0 0 ${width} ${height}`} className={`touch-none select-none ${pan.current ? 'cursor-grabbing' : 'cursor-crosshair'}`} onWheel={wheelZoom} onPointerDown={e => {
@@ -397,11 +408,11 @@ export default function WiringEditor({ resource, onDirtyChange, onResourceSaved 
                   onPointerMove={e => { if (resize.current?.id !== b.id) return; const r = e.currentTarget.ownerSVGElement!.getBoundingClientRect(); const x = (e.clientX - r.left) / zoom, y = (e.clientY - r.top) / zoom; editBoardFor(b.id, { width: Math.max(80, Math.round((x - b.x) / 20) * 20), height: Math.max(80, Math.round((y - b.y) / 20) * 20) }, false); }}
                   onPointerUp={() => { resize.current = null; }} onPointerCancel={() => { resize.current = null; }} />
               </g>); })}
-            {doc?.wires.map(w => { const route = wireRoutes.get(w.id) ?? []; const d = orthogonalPath(route); const label = wireLabelAnchor(route, w.label ?? ''); const emphasized = wireIsEmphasized(w.id); const color = wireNets.get(w.id)?.color ?? w.color; return (
+            {doc?.wires.map((w, wireIndex) => { const route = wireRoutes.get(w.id) ?? []; const d = orthogonalPath(route); const displayPath = orthogonalPathWithBridges(route, doc.wires.slice(0, wireIndex).map(previous => wireRoutes.get(previous.id) ?? [])); const label = wireLabelAnchor(route, w.label ?? ''); const emphasized = wireIsEmphasized(w.id); const color = wireNets.get(w.id)?.color ?? w.color; return (
               <g key={w.id} className="cursor-pointer" onClick={() => { setWireId(w.id); setBoardId(null); setSelectedBoardIds([]); }}>
                 <path d={d} fill="none" stroke="transparent" strokeWidth={12} opacity={emphasized ? 1 : .16} />
-                <path d={d} fill="none" stroke="var(--color-bg)" strokeWidth={w.id === wireId ? 7 : 5} opacity={emphasized ? 1 : .16} />
-                <path d={d} fill="none" stroke={color} strokeWidth={w.id === wireId ? 4 : 2} opacity={emphasized ? 1 : .16} />
+                <path d={displayPath} fill="none" stroke="var(--color-bg)" strokeWidth={w.id === wireId ? 7 : 5} opacity={emphasized ? 1 : .16} />
+                <path d={displayPath} fill="none" stroke={color} strokeWidth={w.id === wireId ? 4 : 2} opacity={emphasized ? 1 : .16} />
                 {w.label && label && <text x={label.x} y={label.y} transform={label.rotation ? `rotate(${label.rotation} ${label.x} ${label.y})` : undefined} fontSize={11} textAnchor="middle" className="fill-current" paintOrder="stroke" stroke="var(--color-bg)" strokeWidth={4}>{w.label}</text>}
               </g>); })}
             {doc?.boards.map(b => b.pins.map(p => { const at = pinPoint(b, p); return (

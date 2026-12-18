@@ -1,6 +1,14 @@
 # LabOS work log
 
-Updated: 2026-11-27. PRIMARY owns accepted status. Current scope is only in [PLAN](PLAN.md); contracts and operations are in [REFERENCE](REFERENCE.md).
+Updated: 2026-12-18. PRIMARY owns accepted status. Current scope is only in [PLAN](PLAN.md); contracts and operations are in [REFERENCE](REFERENCE.md).
+
+## 2026-12-18 - PRIMARY - Wiring editor refinement
+
+Moved floating wiring editors into a document-level portal above app sidebars, added schematic bridge curves for perpendicular wire crossings, and added the Espressif ESP32-S3-DevKitC-1 44-pin standard-board preset. The wiring editor now saves before closing a dirty draft, uses a persisted independent light/dark theme, has a compact single-row scrolling toolbar, and supports a persisted dotted canvas background toggle. Frontend production build and the 2.3.30 Personal Lab installer build completed. Installed the refreshed current-user NSIS installer and reopened LabOS on the Dashboard. The existing `wire123.wiring.json` resource appears in Recent lab activity. The local database retained the same byte length after install and startup; the workspace-key and encryption-config hashes and sizes remained unchanged. Server unavailable was still shown by the app, and Docker/API were not touched. Installer: `desktop/src-tauri/target/release/bundle/nsis/LabOS V2_2.3.30_x64-setup.exe` (34,227,506 bytes, SHA-256 `F02025CF9BF42E3013791BDC97122083485E7C2C9CF696A0534E65B7FB025693`).
+
+## 2026-12-18 - PRIMARY - Personal V2 2.3.30 desktop update
+
+Built and installed the Personal Lab Windows desktop client 2.3.30 with the current-user NSIS installer, then reopened the app on its Dashboard. The installed executable matched the release build. Before/after profile verification matched the local database, workspace key and encryption configuration hashes, plus roaming-profile and WebView file counts and sizes; encrypted originals were preserved. The running desktop reports that the server connection is unavailable. This update did not change Docker or the server. Installer: `desktop/src-tauri/target/release/bundle/nsis/LabOS V2_2.3.30_x64-setup.exe` (34,221,194 bytes, SHA-256 `36884D9AB990B49708215551D9BFB08E28F2A15D92B0C436B628EC10F61C54E2`).
 
 ## 2026-11-27 - PRIMARY - Personal V2 2.3.26 installation
 

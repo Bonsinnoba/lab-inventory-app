@@ -90,6 +90,53 @@ export function orthogonalPath(points: RoutePoint[]): string {
   return points.map((point, index) => `${index ? 'L' : 'M'}${point.x} ${point.y}`).join(' ');
 }
 
+/** Route the newest wire over earlier perpendicular routes with a schematic-style bridge. */
+export function orthogonalPathWithBridges(points: RoutePoint[], earlierRoutes: RoutePoint[][]): string {
+  if (points.length < 2 || !earlierRoutes.length) return orthogonalPath(points);
+  const segments = points.slice(1).map((to, index) => ({ from: points[index], to }));
+  const bridges = new Map<number, number[]>();
+  segments.forEach(({ from, to }, index) => {
+    const vertical = from.x === to.x;
+    if (!vertical && from.y !== to.y) return;
+    for (const route of earlierRoutes) for (let i = 1; i < route.length; i++) {
+      const a = route[i - 1], b = route[i];
+      const priorVertical = a.x === b.x;
+      if (priorVertical === vertical) continue;
+      const x = vertical ? from.x : a.x, y = vertical ? a.y : from.y;
+      const crosses = vertical
+        ? x > Math.min(a.x, b.x) && x < Math.max(a.x, b.x) && y > Math.min(from.y, to.y) && y < Math.max(from.y, to.y)
+        : y > Math.min(a.y, b.y) && y < Math.max(a.y, b.y) && x > Math.min(from.x, to.x) && x < Math.max(from.x, to.x);
+      if (crosses) {
+        const list = bridges.get(index) ?? [];
+        list.push(vertical ? y : x);
+        bridges.set(index, list);
+      }
+    }
+  });
+  if (!bridges.size) return orthogonalPath(points);
+
+  let d = `M${points[0].x} ${points[0].y}`;
+  segments.forEach(({ from, to }, index) => {
+    const vertical = from.x === to.x;
+    const direction = vertical ? Math.sign(to.y - from.y) : Math.sign(to.x - from.x);
+    const crossings = [...new Set(bridges.get(index) ?? [])].sort((a, b) => (a - b) * direction);
+    let cursor = vertical ? from.y : from.x;
+    for (let i = 0; i < crossings.length; i++) {
+      const at = crossings[i];
+      const previous = crossings[i - 1], next = crossings[i + 1];
+      const room = Math.min(Math.abs(at - cursor), Math.abs((vertical ? to.y : to.x) - at), previous === undefined ? Infinity : Math.abs(at - previous) / 2, next === undefined ? Infinity : Math.abs(next - at) / 2);
+      const radius = Math.min(9, room * 0.45);
+      if (radius < 1) continue;
+      const before = at - direction * radius, after = at + direction * radius;
+      d += vertical ? ` L${from.x} ${before} C${from.x + radius * 1.7} ${before},${from.x + radius * 1.7} ${after},${from.x} ${after}`
+        : ` L${before} ${from.y} C${before} ${from.y - radius * 1.7},${after} ${from.y - radius * 1.7},${after} ${from.y}`;
+      cursor = after;
+    }
+    d += vertical ? ` L${to.x} ${to.y}` : ` L${to.x} ${to.y}`;
+  });
+  return d;
+}
+
 export function wireLabelAnchor(points: RoutePoint[], label: string): RoutePoint & { rotation: number } | null {
   if (!points.length || !label) return null;
   const minimum = label.length * 6.5 + 18;

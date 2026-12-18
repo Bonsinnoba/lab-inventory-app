@@ -1,7 +1,9 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
-import { CircuitBoard, Maximize2, Minimize2, Minus, X } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { CircuitBoard, Maximize2, Minimize2, Minus, Moon, Sun, X } from 'lucide-react';
 import type { Resource } from '../api/resources';
 import WiringEditor from './WiringEditor';
+import { normalizeTheme, resolvedThemeMode } from '../lib/themes';
 
 type Rect = { x: number; y: number; width: number; height: number };
 type Edge = 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w' | 'nw';
@@ -34,6 +36,9 @@ function WiringWindow({ entry, zIndex, onActivate, onMinimize, onClose, onSaved 
   const [rect, setRect] = useState(() => initialRect(entry.offset));
   const [expanded, setExpanded] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => { try { const saved = localStorage.getItem('labos.wiring.theme'); if (saved === 'light' || saved === 'dark') return saved; return resolvedThemeMode(normalizeTheme(JSON.parse(localStorage.getItem('lab-inventory-theme') || 'null'))); } catch { return 'dark'; } });
+  const saveRef = useRef<(() => Promise<boolean>) | null>(null);
   const previousRect = useRef<Rect | null>(null);
   const section = useRef<HTMLElement>(null);
   const gesture = useRef<{ x: number; y: number; rect: Rect; edge: Edge | 'move' } | null>(null);
@@ -78,13 +83,26 @@ function WiringWindow({ entry, zIndex, onActivate, onMinimize, onClose, onSaved 
     if (expanded) { setRect(clampRect(previousRect.current ?? initialRect())); setExpanded(false); }
     else { previousRect.current = rect; setRect(clampRect({ x: 8, y: 8, width: window.innerWidth - 16, height: window.innerHeight - 16 })); setExpanded(true); }
   };
+  const close = async () => {
+    if (closing) return;
+    if (!dirty) { onClose(); return; }
+    setClosing(true);
+    const saved = await saveRef.current?.() ?? false;
+    setClosing(false);
+    if (saved) onClose();
+  };
+  const toggleTheme = () => setTheme(value => {
+    const next = value === 'dark' ? 'light' : 'dark';
+    try { localStorage.setItem('labos.wiring.theme', next); } catch { /* preference is optional */ }
+    return next;
+  });
   const pointer = { onPointerMove: move, onPointerUp: end, onPointerCancel: end };
   return <section ref={section} data-wiring-window={entry.resource.id} role="dialog" aria-modal="false" aria-label={`Wiring editor for ${name}`} tabIndex={-1}
-    className="fixed flex min-h-0 min-w-0 flex-col rounded-xl border border-border bg-surface text-text-primary shadow-2xl outline-none"
+    className={`wiring-window-theme-${theme} fixed flex min-h-0 min-w-0 flex-col rounded-xl border border-border bg-surface text-text-primary shadow-2xl outline-none`}
     style={{ display: entry.minimized ? 'none' : undefined, left: rect.x, top: rect.y, width: rect.width, height: rect.height, zIndex }}
     onPointerDownCapture={event => { onActivate(); if (!(event.target as Element).closest('button,input,select,textarea,a,[tabindex]')) section.current?.focus({ preventScroll: true }); }}
     onFocusCapture={onActivate}>
-    <header tabIndex={0} aria-label="Move wiring window with arrow keys. Hold Shift to resize." className="flex min-h-12 shrink-0 cursor-move touch-none items-center gap-2 rounded-t-xl border-b border-border px-3 focus-visible:ring-2 focus-visible:ring-accent"
+    <header tabIndex={0} aria-label="Move wiring window with arrow keys. Hold Shift to resize." className="flex min-h-10 shrink-0 cursor-move touch-none items-center gap-2 rounded-t-xl border-b border-border px-2 focus-visible:ring-2 focus-visible:ring-accent"
       onPointerDown={event => start(event, 'move')} {...pointer}
       onDoubleClick={event => { if (!(event.target as HTMLElement).closest('button')) toggleExpanded(); }}
       onKeyDown={event => {
@@ -93,13 +111,14 @@ function WiringWindow({ entry, zIndex, onActivate, onMinimize, onClose, onSaved 
         const d = delta[event.key]; if (!d) return; event.preventDefault();
         setRect(value => clampRect(event.shiftKey ? { ...value, width: value.width + d[0], height: value.height + d[1] } : { ...value, x: value.x + d[0], y: value.y + d[1] }));
       }}>
-      <CircuitBoard size={18} className="shrink-0 text-accent" />
-      <div className="min-w-0 flex-1"><h2 className="truncate text-sm font-semibold">{name}</h2><p className="text-[10px] text-text-secondary">Wiring editor{dirty ? ' · Unsaved changes' : ''}</p></div>
-      <button type="button" aria-label="Minimize wiring editor" title="Minimize" className="rounded p-2 hover:bg-surface-raised" onClick={onMinimize}><Minus size={16}/></button>
-      <button type="button" aria-label={expanded ? 'Restore window size' : 'Expand wiring editor'} title={expanded ? 'Restore size' : 'Expand'} className="rounded p-2 hover:bg-surface-raised" onClick={toggleExpanded}>{expanded ? <Minimize2 size={16}/> : <Maximize2 size={16}/>}</button>
-      <button type="button" aria-label="Close wiring editor" title="Close" className="rounded p-2 hover:bg-surface-raised" onClick={() => { if (!dirty || window.confirm('Discard unsaved wiring changes and close this editor?')) onClose(); }}><X size={16}/></button>
+      <CircuitBoard size={16} className="shrink-0 text-accent" />
+      <h2 className="min-w-0 flex-1 truncate text-xs font-semibold">{name}<span className="ml-2 font-normal text-text-secondary">{closing ? 'Saving before close…' : dirty ? 'Unsaved changes' : 'Wiring editor'}</span></h2>
+      <button type="button" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} editor theme`} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} className="rounded p-1.5 hover:bg-surface-raised" onClick={toggleTheme}>{theme === 'dark' ? <Sun size={15}/> : <Moon size={15}/>}</button>
+      <button type="button" aria-label="Minimize wiring editor" title="Minimize" className="rounded p-1.5 hover:bg-surface-raised" onClick={onMinimize}><Minus size={15}/></button>
+      <button type="button" aria-label={expanded ? 'Restore window size' : 'Expand wiring editor'} title={expanded ? 'Restore size' : 'Expand'} className="rounded p-1.5 hover:bg-surface-raised" onClick={toggleExpanded}>{expanded ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}</button>
+      <button type="button" aria-label={closing ? 'Saving wiring editor' : 'Save and close wiring editor'} title={dirty ? 'Save and close' : 'Close'} className="rounded p-1.5 hover:bg-surface-raised disabled:opacity-50" disabled={closing} onClick={() => void close()}><X size={15}/></button>
     </header>
-    <WiringEditor resource={entry.resource} onDirtyChange={setDirty} onResourceSaved={onSaved} />
+    <WiringEditor resource={entry.resource} onDirtyChange={setDirty} onResourceSaved={onSaved} onSaveReady={save => { saveRef.current = save; }} />
     {!expanded && (['n','ne','e','se','s','sw','w','nw'] as Edge[]).map(edge => <div key={edge} aria-hidden="true" className="absolute touch-none" style={{ cursor: `${edge}-resize`, ...(edge.includes('n') ? { top: -3 } : edge.includes('s') ? { bottom: -3 } : { top: 10, bottom: 10 }), ...(edge.includes('w') ? { left: -3 } : edge.includes('e') ? { right: -3 } : { left: 10, right: 10 }), ...(edge.length === 2 ? { width: 12, height: 12 } : edge === 'n' || edge === 's' ? { height: 6 } : { width: 6 }) }} onPointerDown={event => start(event, edge)} {...pointer} />)}
   </section>;
 }
@@ -126,13 +145,15 @@ export function WiringWindowsProvider({ children }: { children: ReactNode }) {
   const ranks = new Map([...windows].sort((a, b) => a.order - b.order).map((item, index) => [item.resource.id, index]));
   return <OpenContext.Provider value={open}>
     {children}
-    {windows.map(entry => <WiringWindow key={entry.resource.id} entry={entry} zIndex={80 + (ranks.get(entry.resource.id) ?? 0)}
+    {createPortal(<>
+    {windows.map(entry => <WiringWindow key={entry.resource.id} entry={entry} zIndex={150 + (ranks.get(entry.resource.id) ?? 0)}
       onActivate={() => activate(entry.resource.id)}
       onMinimize={() => setWindows(current => current.map(item => item.resource.id === entry.resource.id ? { ...item, minimized: true } : item))}
       onClose={() => setWindows(current => current.filter(item => item.resource.id !== entry.resource.id))}
       onSaved={resource => setWindows(current => current.map(item => item.resource.id === resource.id ? { ...item, resource } : item))} />)}
-    {windows.some(item => item.minimized) && <div className="fixed bottom-3 left-1/2 z-[95] flex max-w-[90vw] -translate-x-1/2 flex-wrap gap-2 rounded-xl border border-border bg-surface p-2 shadow-xl" aria-label="Minimized wiring editors">
+    {windows.some(item => item.minimized) && <div className="fixed bottom-3 left-1/2 z-[155] flex max-w-[90vw] -translate-x-1/2 flex-wrap gap-2 rounded-xl border border-border bg-surface p-2 shadow-xl" aria-label="Minimized wiring editors">
       {windows.filter(item => item.minimized).map(item => <button key={item.resource.id} type="button" className="flex items-center gap-2 rounded-lg border border-accent px-3 py-2 text-xs text-accent" onClick={() => open(item.resource)}><CircuitBoard size={16}/>Restore {item.resource.name.replace(/\.wiring\.json$/i, '')}</button>)}
     </div>}
+    </>, document.body)}
   </OpenContext.Provider>;
 }

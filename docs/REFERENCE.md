@@ -2,7 +2,7 @@
 
 Updated: 2026-11-25. Progress lives only in [PLAN](PLAN.md); evidence in [WORK_LOG](WORK_LOG.md). This file records current contracts, operations and website content, not a competing task list.
 
-Latest completed installer is `desktop/src-tauri/target/release/bundle/nsis/LabOS V2_2.3.22_x64-setup.exe` (34,326,054 bytes, SHA-256 `2ddca5662166a1196aeda52acb0978d86259ef25703bd06f12bb81a564ff131a`). The personal app was updated directly to 2.3.23.
+Latest built installer is `desktop/src-tauri/target/release/bundle/nsis/LabOS V2_2.3.30_x64-setup.exe` (34,227,506 bytes, SHA-256 `F02025CF9BF42E3013791BDC97122083485E7C2C9CF696A0534E65B7FB025693`). Personal Lab desktop 2.3.30 was installed on 2026-12-18; see the [work log](WORK_LOG.md) for profile preservation evidence. The app reopened on the Dashboard with the existing workspace, including the `wire123.wiring.json` resource. The server was not updated.
 
 ## Daily-use repairs (personal 2.3.22)
 

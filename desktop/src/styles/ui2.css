@@ -1,6 +1,11 @@
 /* LabOS UI 2.0 experience layer */
 .app-shell { background: var(--color-bg); }
 .desktop-sidebar { background: linear-gradient(180deg, var(--color-surface) 0%, color-mix(in srgb, var(--color-surface) 88%, var(--color-bg)) 100%); }
+.wiring-window-theme-dark { color-scheme: dark; --color-bg:#11151a; --color-surface:#191f25; --color-surface-raised:#222b33; --color-border:#3a4650; --color-text-primary:#edf3f6; --color-text-secondary:#a4b0b8; --color-accent:#57c58b; --color-accent-dim:#23533e; --color-status-ok:#4ade80; --color-status-warn:#fbbf24; --color-status-danger:#f87171; --color-status-neutral:#a4b0b8; }
+.wiring-window-theme-light { color-scheme: light; --color-bg:#f4f7f5; --color-surface:#ffffff; --color-surface-raised:#e9efeb; --color-border:#b8c7be; --color-text-primary:#17211b; --color-text-secondary:#52645a; --color-accent:#218956; --color-accent-dim:#cfe8d9; --color-status-ok:#168044; --color-status-warn:#996600; --color-status-danger:#bd3030; --color-status-neutral:#64716a; }
+.wiring-editor-toolbar { scrollbar-width:thin; }
+.wiring-canvas-viewport { background-color:var(--color-bg); background-image:radial-gradient(circle,color-mix(in srgb,var(--color-text-secondary) 20%,transparent) 1px,transparent 1px); background-size:24px 24px; }
+.wiring-canvas-viewport.wiring-canvas-no-grid { background-image:none; }
 .labos-brand { letter-spacing: .18em; font-family: var(--font-mono); font-weight: 800; font-size: 14px; color: var(--color-text-primary); }
 .labos-brand span { color: var(--color-accent); }
 .desktop-nav-link { position: relative; border: 1px solid transparent; }
