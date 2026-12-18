@@ -122,4 +122,17 @@ jobs:
           image = Image.open(BytesIO(ico))
           image.save(icons / "icon.png", format="PNG")
           PY
+      - name: Prepare pinned DOCX runtime for Tauri context
+        working-directory: backend
+        run: |
+          npm ci
+          result="$(node ../desktop/scripts/package-docx-runtime.mjs)"
+          bundle="$(node -e 'let s="";process.stdin.on("data",d=>s+=d);process.stdin.on("end",()=>process.stdout.write(JSON.parse(s).bundle))' <<< "$result")"
+          pin="../desktop/src-tauri/docx-runtime-pin.json"
+          directory="$(node -e 'const fs=require("node:fs");process.stdout.write(JSON.parse(fs.readFileSync(process.argv[1])).directory)' "$pin")"
+          target="../desktop/src-tauri/runtime/$directory"
+          mkdir -p "$(dirname "$target")"
+          mv "$bundle" "$target"
+          digest="$(sha256sum "$target/bundle-manifest.json" | cut -d' ' -f1)"
+          printf '{"directory":"%s","sha256":"%s"}\n' "$directory" "$digest" > "$pin"
       - run: cargo check --locked
