@@ -9,6 +9,7 @@ import { deriveWiringNets, setWiringNet, wiringChecks } from './wiring-nets.ts';
 import { importWiringText, wiringText } from './wiring-text.ts';
 import { parseSingleWiringBoard, parseWiringBoardLibrary, serializeSingleWiringBoard, serializeWiringBoardLibrary } from './wiring-library.ts';
 import { describeWiringDiff, diffWiringDiagrams } from './wiring-history.ts';
+import { loadWiringBenchProgress, saveWiringBenchProgress, wiringBenchColorName, wiringBenchSteps } from './wiring-bench.ts';
 
 const base = () => ({
   format: 'labos.wiring', version: 1,
@@ -222,4 +223,24 @@ test('diagram history diff reports stable-ID board, pin, and wire changes', () =
   const diff = diffWiringDiagrams(before, after);
   assert.equal(diff.addedWires, 1); assert.equal(diff.renamedPins, 1);
   assert.deepEqual(describeWiringDiff(diff), ['1 pins renamed', '1 wires added']);
+});
+
+test('bench mode presents readable connections and stores per-diagram progress locally', () => {
+  const steps = wiringBenchSteps(base());
+  assert.equal(steps.length, 1);
+  assert.equal(steps[0].instruction, 'Connect A D1 to B SDA using blue wire.');
+  assert.equal(wiringBenchColorName('#dc2626'), 'red');
+  const prior = globalThis.localStorage;
+  const values = new Map();
+  globalThis.localStorage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  try {
+    assert.deepEqual(loadWiringBenchProgress('diagram-a', 'person-a'), []);
+    saveWiringBenchProgress('diagram-a', 'person-a', ['w1', 'w1']);
+    assert.deepEqual(loadWiringBenchProgress('diagram-a', 'person-a'), ['w1']);
+    assert.deepEqual(loadWiringBenchProgress('diagram-a', 'person-b'), []);
+    assert.deepEqual(loadWiringBenchProgress('diagram-b', 'person-a'), []);
+  } finally {
+    if (prior === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prior;
+  }
 });
