@@ -17,6 +17,7 @@
     "tauri:build:remote-pilot": "node scripts/build-remote-pilot.mjs"
   },
   "dependencies": {
+    "@floating-ui/dom": "1.8.0",
     "@tanstack/react-query": "^5.0.0",
     "@tauri-apps/api": "^1.5.3",
     "@tiptap/core": "3.34.0",
