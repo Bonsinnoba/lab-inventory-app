@@ -4,14 +4,21 @@ import { LogIn, Eye, EyeOff } from 'lucide-react';
 import StandaloneRecovery from '../components/StandaloneRecovery';
 import {getWorkspaceStartupStatus} from '../api/recovery';
 import {isTauriRuntime} from '../lib/runtime';
+import { LocalContainerStatus, readLocalContainerPreferences } from '../api/local-containers';
+import { LocalContainerPreferences, writeLocalContainerPreferences } from '../api/local-containers';
+import { open } from '@tauri-apps/api/dialog';
 
 interface LoginPageProps {
   onLoginSuccess: (user: any, token: string) => void|Promise<void>;
   notice?: string | null;
   lockedUsername?:string;
+  localContainerStatus?: LocalContainerStatus;
+  localStartupReady?: boolean;
+  onRetryLocalContainers?: () => void;
+  onDisableLocalContainerAutoStart?: () => void;
 }
 
-export default function LoginPage({ onLoginSuccess, notice,lockedUsername }: LoginPageProps) {
+export default function LoginPage({ onLoginSuccess, notice,lockedUsername,localContainerStatus,localStartupReady=true,onRetryLocalContainers,onDisableLocalContainerAutoStart }: LoginPageProps) {
   const [authStatusReady, setAuthStatusReady] = useState(false);
   const [isTauriLocal, setIsTauriLocal] = useState(false);
   const [username, setUsername] = useState('');
@@ -21,6 +28,24 @@ export default function LoginPage({ onLoginSuccess, notice,lockedUsername }: Log
   const [isLoading, setIsLoading] = useState(false);
   const [recoveryBusy,setRecoveryBusy]=useState(false),[startupError,setStartupError]=useState('');
   const[startupNotice,setStartupNotice]=useState('');
+  const [containerPreferences, setContainerPreferences] = useState(readLocalContainerPreferences);
+
+  const updateContainerPreferences = (patch: Partial<LocalContainerPreferences>) => {
+    setContainerPreferences(current => {
+      const next = { ...current, ...patch };
+      writeLocalContainerPreferences(next);
+      return next;
+    });
+  };
+
+  const chooseContainerFolder = async () => {
+    try {
+      const selected = await open({ directory: true, multiple: false, title: 'Choose the LabOS project folder' });
+      if (typeof selected === 'string') updateContainerPreferences({ projectRoot: selected });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    }
+  };
 
   useEffect(() => {
     let active = true;
@@ -37,7 +62,7 @@ export default function LoginPage({ onLoginSuccess, notice,lockedUsername }: Log
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if(recoveryBusy||startupError)return;
+    if(recoveryBusy||startupError||!localStartupReady)return;
     setError('');
     setIsLoading(true);
     try {
@@ -68,6 +93,9 @@ export default function LoginPage({ onLoginSuccess, notice,lockedUsername }: Log
           {notice && <div role="status" className="mb-4 rounded-sm border border-accent/40 bg-accent/10 p-3 text-sm text-text-primary break-words">{notice}</div>}
           {startupError&&<p role="alert" className="mb-4 rounded border border-status-warn p-3 text-sm text-text-secondary">{startupError}</p>}
           {startupNotice&&<p role="status" className="mb-4 break-words rounded border border-border p-3 text-sm text-text-secondary">{startupNotice}</p>}
+          {localContainerStatus && (localContainerStatus.state === 'starting' || localContainerStatus.state === 'checking' || localContainerStatus.state === 'error') && <div role={localContainerStatus.state === 'error' ? 'alert' : 'status'} className={`mb-4 break-words rounded border p-3 text-sm ${localContainerStatus.state === 'error' ? 'border-status-warn text-text-secondary' : 'border-border text-text-secondary'}`}>
+            <p>{localContainerStatus.message || (localContainerStatus.state === 'checking' ? 'Waiting for the local LabOS API…' : 'Starting local LabOS containers…')}</p>
+          </div>}
           {error && (
             <div className="mb-6 p-4 bg-status-danger/10 border border-status-danger rounded-sm text-status-danger text-sm">
               {error}
@@ -114,13 +142,33 @@ export default function LoginPage({ onLoginSuccess, notice,lockedUsername }: Log
 
             <button
               type="submit"
-              disabled={isLoading||recoveryBusy||!!startupError}
+              disabled={isLoading||recoveryBusy||!!startupError||!localStartupReady}
               className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-accent text-bg rounded-sm hover:bg-accent-dim transition-colors font-medium disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isLoading ? 'Signing in…' : <><LogIn size={18} /> Sign In</>}
             </button>
           </form>
           {isTauriLocal&&!lockedUsername&&<StandaloneRecovery onBusyChange={setRecoveryBusy}/>}
+
+          {isTauriLocal && !lockedUsername && <details className="mt-5 rounded-sm border border-border p-3">
+            <summary className="cursor-pointer text-sm font-medium text-text-primary">Temporary local container setup</summary>
+            <p className="mt-2 text-xs leading-relaxed text-text-secondary">Use the API and database on this PC when no dedicated server is available. Docker Desktop must be running. The temporary API is bound to this PC.</p>
+            <label className="mt-3 flex cursor-pointer items-start gap-2 text-sm text-text-primary">
+              <input type="checkbox" className="mt-1 accent-accent" checked={containerPreferences.enabled} onChange={event => updateContainerPreferences({ enabled: event.target.checked })} />
+              <span>Start the containers automatically when LabOS opens</span>
+            </label>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button type="button" className="rounded-sm border border-border px-3 py-2 text-xs hover:border-accent" onClick={() => void chooseContainerFolder()}>Choose project folder</button>
+              <span className="min-w-0 break-all text-xs text-text-secondary">{containerPreferences.projectRoot || 'No project folder selected'}</span>
+              {containerPreferences.enabled && containerPreferences.projectRoot && localContainerStatus?.state !== 'running' && <button type="button" className="rounded-sm bg-accent px-3 py-2 text-xs font-medium text-bg disabled:opacity-50" disabled={!localStartupReady || localContainerStatus?.state === 'starting' || localContainerStatus?.state === 'checking'} onClick={onRetryLocalContainers}>{localContainerStatus?.state === 'starting' || localContainerStatus?.state === 'checking' ? 'Starting…' : 'Start containers now'}</button>}
+              {containerPreferences.enabled && <button type="button" className="rounded-sm border border-border px-3 py-2 text-xs hover:border-accent" onClick={() => { updateContainerPreferences({ enabled: false }); onDisableLocalContainerAutoStart?.(); }}>Turn off auto-start</button>}
+            </div>
+            <fieldset disabled={!containerPreferences.enabled} className="mt-3 space-y-2 disabled:opacity-60">
+              <legend className="text-xs font-medium text-text-primary">After sign-in</legend>
+              <label className="flex cursor-pointer items-start gap-2 text-xs text-text-secondary"><input type="radio" name="login-container-policy" checked={containerPreferences.policy === 'stop-after-first-sync'} onChange={() => updateContainerPreferences({ policy: 'stop-after-first-sync' })} /><span>Stop after sign-in and the first successful sync</span></label>
+              <label className="flex cursor-pointer items-start gap-2 text-xs text-text-secondary"><input type="radio" name="login-container-policy" checked={containerPreferences.policy === 'keep-until-exit'} onChange={() => updateContainerPreferences({ policy: 'keep-until-exit' })} /><span>Keep running after sign-in until LabOS exits</span></label>
+            </fieldset>
+          </details>}
 
           {isTauriLocal && (
             <p className="mt-4 sm:mt-6 text-center text-text-secondary text-xs leading-relaxed">

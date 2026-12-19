@@ -18,7 +18,8 @@
       },
       "dialog": {
         "all": false,
-        "save": true
+        "save": true,
+        "open": true
       },
       "window": {
         "setTitle": true,

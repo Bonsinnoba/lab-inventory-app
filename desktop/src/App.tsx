@@ -1,6 +1,6 @@
 import {createDesktopLeaseMonitor} from './lib/desktopLeaseMonitor';
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useState, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { HashRouter, Routes, Route, Navigate, useLocation, useNavigate } from "react-router-dom";
 import Sidebar from "./components/Sidebar";
 import MobileHeader from "./components/MobileHeader";
@@ -51,12 +51,15 @@ import type { User } from "./api/auth";
 import { getDailyUsePreferences } from './api/system';
 import { cachedLabName, useLabIdentity, useLocalLabName } from './api/lab-identity';
 import { useLabWindowTitle } from './hooks/useLabWindowTitle';
-import { syncPendingChanges,getSyncRunSequence,markSyncServerUnavailable } from './api/sync';
+import { syncPendingChanges,getSyncRuntimeState,markSyncServerUnavailable } from './api/sync';
 import {createAutomaticSync} from './api/automatic-sync';
 import {isSyncServerReachable} from './api/sync-health';
 import { ThemeProvider } from "./contexts/ThemeContext";
 import { ToastProvider } from "./contexts/ToastContext";
 import { useBackgroundPollingPaused } from './lib/backgroundPolling';
+import { isTauriRuntime } from './lib/runtime';
+import { LocalContainerStatus, readLocalContainerPreferences, writeLocalContainerPreferences, startLocalContainers, stopLocalContainers, waitForLocalApi } from './api/local-containers';
+import { API_BASE } from './lib/config';
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { refetchOnWindowFocus: false, retry: 1 } },
@@ -91,6 +94,83 @@ function AppContent() {
   const [engineeringToolsOpen, setEngineeringToolsOpen] = useState(false);
   const [engineeringToolsMinimized, setEngineeringToolsMinimized] = useState(false);
   const [autoPauseMusic, setAutoPauseMusic] = useState(true);
+  const [localContainerStatus, setLocalContainerStatus] = useState<LocalContainerStatus>({ state: 'disabled', message: '' });
+  const [localStartupReady, setLocalStartupReady] = useState(false);
+  const localStartupReadyRef = useRef(false);
+  const localContainerStartedByApp = useRef(false);
+  const publishLocalContainerStatus = (status: LocalContainerStatus) => {
+    (window as any).__labosLocalContainerStatus = status;
+    setLocalContainerStatus(status);
+    window.dispatchEvent(new CustomEvent('labos:local-container-status', { detail: status }));
+  };
+
+  const startConfiguredLocalContainers = async () => {
+    const preferences = readLocalContainerPreferences();
+    if (!preferences.projectRoot) {
+      publishLocalContainerStatus({ state: 'error', message: 'Choose the LabOS project folder in Settings, then retry.' });
+      localStartupReadyRef.current = true;
+      setLocalStartupReady(true);
+      return;
+    }
+    publishLocalContainerStatus({ state: 'starting', message: 'Starting the LabOS API and database…' });
+    try {
+      const api = new URL(API_BASE);
+      if (api.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(api.hostname)) {
+        throw new Error('The configured API address is not local. Set the desktop API URL to localhost before enabling local containers.');
+      }
+      const apiPort = Number(api.port || '80');
+      const result = await startLocalContainers(preferences.projectRoot, apiPort);
+      localContainerStartedByApp.current = result.started_by_app;
+      publishLocalContainerStatus({ state: 'checking', message: 'Waiting for the local LabOS API…' });
+      await waitForLocalApi(isSyncServerReachable);
+      publishLocalContainerStatus({ state: 'running', message: result.started_by_app ? 'Containers started by LabOS are running.' : 'The LabOS containers were already running and remain externally managed.' });
+    } catch (cause) {
+      publishLocalContainerStatus({ state: 'error', message: cause instanceof Error ? cause.message : String(cause) });
+    } finally {
+      localStartupReadyRef.current = true;
+      setLocalStartupReady(true);
+    }
+  };
+
+  useEffect(() => {
+    let active = true;
+    const preferences = readLocalContainerPreferences();
+    if (!isTauriRuntime() || !preferences.enabled) {
+      localStartupReadyRef.current = true;
+      setLocalStartupReady(true);
+      publishLocalContainerStatus({ state: 'disabled', message: '' });
+      return;
+    }
+    void startConfiguredLocalContainers().then(() => { if (!active) return; });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    const retry = () => { localStartupReadyRef.current = false; setLocalStartupReady(false); void startConfiguredLocalContainers(); };
+    const completed = async () => {
+      if (!isAuthenticated || !localContainerStartedByApp.current || readLocalContainerPreferences().policy !== 'stop-after-first-sync') return;
+      const syncState = getSyncRuntimeState();
+      if (syncState.status !== 'idle' || !syncState.lastSuccessAt || syncState.lastError) return;
+      try {
+        const stopped = await stopLocalContainers();
+        localContainerStartedByApp.current = false;
+        publishLocalContainerStatus({ state: stopped ? 'stopped' : 'running', message: stopped ? 'Containers stopped after sign-in and the first successful sync.' : 'Containers were already running before LabOS started them, so they remain available.' });
+      } catch (cause) {
+        publishLocalContainerStatus({ state: 'error', message: cause instanceof Error ? cause.message : String(cause) });
+      }
+    };
+    window.addEventListener('labos:local-containers-retry', retry);
+    window.addEventListener('labos:manual-sync-complete', completed);
+    return () => { window.removeEventListener('labos:local-containers-retry', retry); window.removeEventListener('labos:manual-sync-complete', completed); };
+  }, [isAuthenticated]);
+
+  const disableLocalContainerAutoStart = () => {
+    const preferences = readLocalContainerPreferences();
+    writeLocalContainerPreferences({ ...preferences, enabled: false });
+    publishLocalContainerStatus({ state: 'disabled', message: 'Automatic container startup is off. Any containers already started by LabOS will be stopped when this app exits.' });
+    localStartupReadyRef.current = true;
+    setLocalStartupReady(true);
+  };
 
   const refreshPermissions = () => {
     const session = captureAccountSession();
@@ -176,7 +256,7 @@ function AppContent() {
     const automatic=createAutomaticSync({
       session:captureAccountSession,isCurrent:isAccountSessionCurrent,
       reachable:isSyncServerReachable,unavailable:markSyncServerUnavailable,
-      sync:async force=>{const before=getSyncRunSequence();await syncPendingChanges(force);return getSyncRunSequence()!==before;},
+      sync:async force=>{const before=getSyncRuntimeState().lastSuccessAt;await syncPendingChanges(force);return Boolean(getSyncRuntimeState().lastSuccessAt&&getSyncRuntimeState().lastSuccessAt!==before);},
       completed:()=>window.dispatchEvent(new Event('labos:manual-sync-complete')),
     });
     void automatic.tick();
@@ -209,6 +289,7 @@ function AppContent() {
   }, [navigate]);
 
   useEffect(() => {
+    if (!localStartupReady) return;
     const t = getToken();
     const u = getStoredUser();
     let active = true;
@@ -246,7 +327,7 @@ function AppContent() {
         if (unchanged() && error instanceof Error && error.message === DESKTOP_REAUTH_REQUIRED) setSignInNotice(error.message);
       });
     return () => { active = false; };
-  }, []);
+  }, [localStartupReady]);
 
   const handleLoginSuccess = async (u: User, t: string) => {
     if(reauthenticating&&workspaceOwner&&u.id!==workspaceOwner.id){await logout();removeToken();throw Error('Sign in to the original account to resume its open workspace');}
@@ -293,7 +374,7 @@ function AppContent() {
     return 'Inventory';
   };
 
-  if (!isAuthenticated&&!reauthenticating) return <LoginPage onLoginSuccess={handleLoginSuccess} notice={signInNotice} />;
+  if (!isAuthenticated&&!reauthenticating) return <LoginPage onLoginSuccess={handleLoginSuccess} notice={signInNotice} localContainerStatus={localContainerStatus} localStartupReady={localStartupReady} onRetryLocalContainers={() => { localStartupReadyRef.current = false; setLocalStartupReady(false); void startConfiguredLocalContainers(); }} onDisableLocalContainerAutoStart={disableLocalContainerAutoStart} />;
 
   const rightPanelTitles: Record<Exclude<DockableContent, null>, string> = {
     assistant: 'Lab Assistant',

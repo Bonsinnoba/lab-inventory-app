@@ -12,6 +12,7 @@ import { Moon, Palette, Save, Shield, Sun, User } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
 import { ColorTheme, themeNames } from '../lib/themes';
 import { changePassword, getStoredUser, setStoredUser, updateProfile } from '../api/auth';
+import LocalContainersSettings from '../components/LocalContainersSettings';
 
 const inputClass = 'w-full px-3 py-2.5 bg-bg border border-border rounded-sm text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent';
 const buttonClass = 'inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-accent text-bg rounded-sm text-sm font-medium transition-colors hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-accent/50 focus:ring-offset-2 focus:ring-offset-bg disabled:opacity-50 disabled:cursor-not-allowed';
@@ -22,7 +23,7 @@ export default function SettingsPage() {
   const [storedUser,setProfileUser] = useState(getStoredUser);
   const admin=storedUser?.role==='admin';
   const showStorage=isTauriRuntime()||admin;
-  const sections = ['profile', ...(admin ? ['laboratory'] : []), 'appearance', 'reading', ...(showStorage ? ['storage'] : []), 'security', ...(admin ? ['sessions', 'ai', 'recovery'] : [])];
+  const sections = ['profile', ...(admin ? ['laboratory'] : []), 'appearance', 'reading', ...(showStorage ? ['storage'] : []), ...(isTauriRuntime() ? ['local-containers'] : []), 'security', ...(admin ? ['sessions', 'ai', 'recovery'] : [])];
   useEffect(()=>{const changed=()=>setProfileUser(getStoredUser());window.addEventListener('labos-user-updated',changed);return()=>window.removeEventListener('labos-user-updated',changed);},[]);
   const [displayName, setDisplayName] = useState(storedUser?.display_name || '');
   const [email, setEmail] = useState(storedUser?.email || '');
@@ -80,7 +81,7 @@ export default function SettingsPage() {
       <div className="grid lg:grid-cols-[220px_1fr] gap-8">
         <aside className="hidden lg:block">
           <nav className="sticky top-6 space-y-1 text-sm" aria-label="Settings sections">
-            {sections.map((section) => <button key={section} type="button" onClick={() => scrollToSection(section)} aria-current={activeSection === section ? 'location' : undefined} className={`block w-full text-left px-3 py-2.5 border-l-2 rounded-r-sm transition-colors focus:outline-none focus:ring-2 focus:ring-accent/40 ${activeSection === section ? 'bg-surface-raised border-accent text-text-primary font-medium' : 'border-transparent text-text-secondary hover:bg-surface-raised/60 hover:text-text-primary'}`}>{section==='ai'?'AI & Models':section[0].toUpperCase() + section.slice(1)}</button>)}
+            {sections.map((section) => <button key={section} type="button" onClick={() => scrollToSection(section)} aria-current={activeSection === section ? 'location' : undefined} className={`block w-full text-left px-3 py-2.5 border-l-2 rounded-r-sm transition-colors focus:outline-none focus:ring-2 focus:ring-accent/40 ${activeSection === section ? 'bg-surface-raised border-accent text-text-primary font-medium' : 'border-transparent text-text-secondary hover:bg-surface-raised/60 hover:text-text-primary'}`}>{section==='ai'?'AI & Models':section==='local-containers'?'Local containers':section[0].toUpperCase() + section.slice(1)}</button>)}
           </nav>
         </aside>
 
@@ -107,6 +108,7 @@ export default function SettingsPage() {
 
           <ReaderSettings/>
           <StorageSettings admin={admin} accountId={storedUser?.id}/>
+          {isTauriRuntime() && <LocalContainersSettings />}
           <section id="security" className="scroll-mt-6 bg-surface border border-border rounded-md p-5 md:p-6">
             <div className="flex items-start gap-3 mb-5"><div className="w-9 h-9 rounded-sm bg-accent/10 text-accent flex items-center justify-center shrink-0"><Shield size={18} /></div><div><h3 className="font-semibold">Security</h3><p className="text-sm text-text-secondary mt-1">Change your password. Your current password is required.</p></div></div>
             <form onSubmit={savePassword} className="space-y-4 max-w-md"><label className="block text-sm text-text-secondary">Current password<input type="password" value={currentPassword} onChange={(event) => { setCurrentPassword(event.target.value); setPasswordMessage(''); setPasswordError(''); }} minLength={8} required autoComplete="current-password" className={`${inputClass} mt-1`} /></label><label className="block text-sm text-text-secondary">New password<input type="password" value={newPassword} onChange={(event) => { setNewPassword(event.target.value); setPasswordMessage(''); setPasswordError(''); }} minLength={8} maxLength={128} required autoComplete="new-password" className={`${inputClass} mt-1`} /></label><label className="block text-sm text-text-secondary">Confirm new password<input type="password" value={confirmPassword} onChange={(event) => { setConfirmPassword(event.target.value); setPasswordMessage(''); setPasswordError(''); }} minLength={8} maxLength={128} required autoComplete="new-password" className={`${inputClass} mt-1`} /></label><div className="flex flex-wrap items-center gap-3"><button type="submit" disabled={savingPassword} className={buttonClass}>{savingPassword ? 'Updating…' : 'Update password'}</button>{passwordError && <span role="alert" className="text-sm text-status-danger">{passwordError}</span>}{passwordMessage && <span role="status" className="text-sm text-status-ok">{passwordMessage}</span>}</div></form>
