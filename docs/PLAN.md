@@ -1,10 +1,10 @@
 # LabOS current plan
 
-Updated: 2026-11-26. Maintainer: PRIMARY. This is the only active progress checklist.
+Updated: 2026-12-19. Maintainer: PRIMARY. This is the only active progress checklist.
 
 ## Where we are
 
-**Current daily build — Personal V2 2.3.25, November 26.** The desktop and Windows installer registration both match 2.3.25. The matching local API is healthy and includes the lab identity and purchase supplier migrations. The database rows, local profile and Word runtime passed preservation checks. Signed-in sync, the stopped-API workflow and the sustained Windows freeze gate remain open. See [WORK_LOG](WORK_LOG.md).
+**Current daily build — Personal V2 2.3.31, December 19.** The installed executable matches the optimized release build and Windows registration reports 2.3.31. The workspace key, encryption configuration and resource file counts match the pre-install snapshot; the encrypted database is unchanged in size but its hash changed after startup. The server is unavailable, so signed-in sync and server-side behavior were not verified. See [WORK_LOG](WORK_LOG.md).
 
 **Viewer, reading and login policy repair batch — implemented November 24 and installed in 2.3.22:** pane shortcuts work with either opposite pane empty, and clicked/focused panes retain keyboard ownership when the pointer crosses another pane. PDF plain arrows stay within pages, folder-file arrows stay within siblings, standalone images use their current collection, and Shift+arrows leave to outer resources. Picker inputs/media retain their keys. Stable scrollbar space and equality-checked, frame-coalesced resize measurement address viewer image oscillation; metadata refresh retains the image element and zoom/page state. Both readers strip hidden formatting and fence delayed starts/cancellation; actual OS audible-start acceptance remains open. Assistant fenced Markdown documents render as formatted documents with copy-block/copy-response controls, while code remains code and remote media is not fetched automatically. Routine note-save/retry notifications default quiet, inline note save state remains visible, and the acknowledged note is cached before background refresh. Errors and genuine discard/delete confirmations remain.
 

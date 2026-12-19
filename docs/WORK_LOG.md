@@ -1,6 +1,14 @@
 # LabOS work log
 
-Updated: 2026-12-18. PRIMARY owns accepted status. Current scope is only in [PLAN](PLAN.md); contracts and operations are in [REFERENCE](REFERENCE.md).
+Updated: 2026-12-19. PRIMARY owns accepted status. Current scope is only in [PLAN](PLAN.md); contracts and operations are in [REFERENCE](REFERENCE.md).
+
+## 2026-12-19 - PRIMARY - Personal V2 2.3.31 update
+
+Added schematic bridge curves to SVG wiring exports so a later perpendicular wire hops across an earlier wire, and aligned the standard-board preset-count assertion with the existing 11 presets. Frontend TypeScript/Vite build and optimized native release/NSIS packaging completed. TypeScript/Vite reported existing chunk-size and mixed static/dynamic import warnings; Rust reported unused-code and OpenSSL PDB warnings; packaging succeeded. Commit `e7ba189` is on `main` and pushed to `origin/main`.
+
+Installed the current-user Personal Lab 2.3.31 NSIS installer (`desktop/src-tauri/target/release/bundle/nsis/LabOS V2_2.3.31_x64-setup.exe`, 34,271,934 bytes, SHA-256 `ED14E30208D85B000092F47E28809B7F16BA331304FA60A56B1D7054E3A1CF55`; exit code 0). Windows registration reports 2.3.31; installed executable SHA-256 `9C77D558AEEF02336B1BC26818364B49CF20478CEF4A1CC48166B48EAF668476` matches the release executable. Reopened a responsive `IMIV — LabOS` window on Settings > Local containers. The existing local-container option remains set to keep started containers running until LabOS exits; automatic startup is off. The Assistant reports that the server connection is unavailable; no server or Docker container was changed.
+
+Profile preservation: pre-install and post-install workspace-key and encryption-configuration hashes match. Encrypted-original count (429), resource-file count (245), resource-copy count (270), and WebView file count (1,661) match the pre-install snapshot. The local database remained 5,169,152 bytes; its SHA-256 changed after the app was reopened, so byte identity across startup is not claimed. Installer and source/build acceptance are recorded separately; no targeted wiring test suite was run in this update.
 
 ## 2026-12-18 - PRIMARY - Wiring editor refinement
 
