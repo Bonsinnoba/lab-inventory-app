@@ -1,6 +1,6 @@
 import type { Resource } from '../api/resources';
 import type { Board, Pin, PinRef, WiringDiagram } from './wiring-format';
-import { wireLabelAnchor, type RoutePoint } from './wiring-routing.ts';
+import { orthogonalPathWithBridges, wireLabelAnchor, type RoutePoint } from './wiring-routing.ts';
 import { guessType } from './wiring-format.ts';
 
 export interface WiringExportLayout { width: number; height: number; sizes: Record<string, { w: number; h: number }>; routes: Map<string, RoutePoint[]> }
@@ -35,9 +35,11 @@ export function wiringSvg(diagram: WiringDiagram, layout: WiringExportLayout, ti
     }).join('');
     return `<g><rect x="${board.x}" y="${board.y}" width="${size.w}" height="${size.h}" rx="6" fill="${xml(board.color ?? '#f3f4f6')}" stroke="#374151" stroke-width="2"/><text x="${board.x + size.w / 2}" y="${board.y + 22}" text-anchor="middle" class="board-title">${xml(board.name)}</text>${pins}</g>`;
   }).join('');
-  const wires = diagram.wires.map(wire => {
+  const wires = diagram.wires.map((wire, wireIndex) => {
     const points = layout.routes.get(wire.id) ?? [];
-    const d = points.map((point, i) => `${i ? 'L' : 'M'} ${point.x} ${point.y}`).join(' ');
+    // Match the editor: a later wire hops over earlier perpendicular wires.
+    const earlier = diagram.wires.slice(0, wireIndex).map(previous => layout.routes.get(previous.id) ?? []);
+    const d = points.length > 1 ? orthogonalPathWithBridges(points, earlier) : points.map((point, i) => `${i ? 'L' : 'M'} ${point.x} ${point.y}`).join(' ');
     if (!d) return '';
     const mid = wireLabelAnchor(points, wire.label ?? '');
     const rotation = mid?.rotation ? ` transform="rotate(${mid.rotation} ${mid.x} ${mid.y})"` : '';

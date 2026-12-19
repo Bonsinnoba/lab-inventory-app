@@ -50,7 +50,7 @@ test('removing a pin or board also removes every attached wire', () => {
 });
 
 test('all standard boards have unique names, stable pin IDs, and at least one pin', () => {
-  assert.equal(PRESETS.length, 10);
+  assert.equal(PRESETS.length, 11);
   assert.equal(new Set(PRESETS.map(p => p.name)).size, PRESETS.length);
   for (const preset of PRESETS) {
     const board = presetBoard(preset);
@@ -183,6 +183,18 @@ test('SVG export uses a white background and includes the title, date, pin names
   assert.match(svg, /Test &amp; Demo/);
   assert.match(svg, /D1/); assert.match(svg, /SDA/); assert.match(svg, />data</);
   assert.match(svg, /2026/);
+});
+
+test('SVG export draws a bridge only where a later wire crosses an earlier perpendicular wire', () => {
+  const diagram = base();
+  diagram.wires.push({ ...diagram.wires[0], id: 'w2' });
+  const layout = (second) => ({ width: 800, height: 600, sizes: { a: { w: 160, h: 180 }, b: { w: 160, h: 180 } }, routes: new Map([['w1', [{ x: 100, y: 200 }, { x: 500, y: 200 }]], ['w2', second]]) });
+  const underlays = svg => [...svg.matchAll(/<path d="([^"]+)" fill="none" stroke="#fff"/g)].map(match => match[1]);
+  const crossing = underlays(wiringSvg(diagram, layout([{ x: 300, y: 100 }, { x: 300, y: 300 }])));
+  assert.doesNotMatch(crossing[0], /C/, 'the earlier wire stays a plain line');
+  assert.match(crossing[1], /C/, 'the later wire hops over it');
+  const apart = underlays(wiringSvg(diagram, layout([{ x: 300, y: 260 }, { x: 300, y: 340 }])));
+  assert.doesNotMatch(apart[1], /C/, 'no bridge without a crossing');
 });
 
 test('CSV and Markdown exports preserve wire endpoints and escape special characters', () => {
