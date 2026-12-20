@@ -84,6 +84,9 @@ fn start_blocking(
     if !(1..=65535).contains(&api_port) {
         return Err("The local API port is invalid.".into());
     }
+    if api_port == 4010 {
+        return Err("Port 4010 is reserved for the Personal LabOS server. Use a different port (e.g., 4000).".into());
+    }
     if let Some(current) = owner
         .lock()
         .map_err(|_| "Container state is unavailable".to_string())?
