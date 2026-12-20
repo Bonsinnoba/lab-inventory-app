@@ -11,6 +11,7 @@ export type User = {
   role: 'admin' | 'researcher' | 'technician' | 'viewer' | 'member';
   display_name?: string | null;
   email?: string | null;
+  avatar_path?: string | null;
   is_active?: boolean;
   created_at: string;
   profile_pending_sync?:boolean;
@@ -362,4 +363,51 @@ export function getStoredUser(): User | null {
 export function removeStoredUser(): void {
   sessionGeneration++;
   localStorage.removeItem('auth_user');
+}
+
+const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+const AVATAR_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+
+export function validateAvatarFile(file: File): string | null {
+  if (!AVATAR_TYPES.has(file.type)) return 'Avatar must be a JPEG, PNG, or WebP image';
+  if (file.size > AVATAR_MAX_BYTES) return 'Avatar must be 2 MB or smaller';
+  return null;
+}
+
+export async function uploadAvatar(file: File): Promise<{ avatar_path: string }> {
+  const token = getToken();
+  if (!token || token.startsWith('local:')) throw new Error('Connect to LabOS to change your profile picture');
+  const invalid = validateAvatarFile(file);
+  if (invalid) throw new Error(invalid);
+  const body = new FormData();
+  body.append('file', file);
+  const response = await fetch(`${API_BASE}/auth/me/avatar`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(payload?.error || 'Avatar upload failed');
+  }
+  return response.json();
+}
+
+export async function deleteAvatar(): Promise<void> {
+  const token = getToken();
+  if (!token || token.startsWith('local:')) throw new Error('Connect to LabOS to change your profile picture');
+  const response = await fetch(`${API_BASE}/auth/me/avatar`, { method: 'DELETE', headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    throw new Error(payload?.error || 'Avatar removal failed');
+  }
+}
+
+export async function fetchAvatarObjectUrl(userId?: string): Promise<string | null> {
+  const token = getToken();
+  if (!token || token.startsWith('local:')) return null;
+  const url = userId ? `${API_BASE}/auth/users/${userId}/avatar` : `${API_BASE}/auth/me/avatar`;
+  try {
+    const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    if (!response.ok) return null;
+    return URL.createObjectURL(await response.blob());
+  } catch {
+    return null;
+  }
 }

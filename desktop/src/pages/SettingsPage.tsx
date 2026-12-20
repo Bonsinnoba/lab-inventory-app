@@ -11,7 +11,8 @@ import AiSettings from '../components/AiSettings';
 import { Moon, Palette, Save, Shield, Sun, User } from 'lucide-react';
 import { useTheme } from '../contexts/ThemeContext';
 import { ColorTheme, themeNames } from '../lib/themes';
-import { changePassword, getStoredUser, setStoredUser, updateProfile } from '../api/auth';
+import { changePassword, deleteAvatar, getStoredUser, setStoredUser, updateProfile, uploadAvatar } from '../api/auth';
+import UserAvatar from '../components/UserAvatar';
 import LocalContainersSettings from '../components/LocalContainersSettings';
 
 const inputClass = 'w-full px-3 py-2.5 bg-bg border border-border rounded-sm text-sm text-text-primary focus:outline-none focus:ring-2 focus:ring-accent/40 focus:border-accent';
@@ -31,7 +32,24 @@ export default function SettingsPage() {
   const [profileMessage, setProfileMessage] = useState('');
   const [profileError, setProfileError] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState('');
   const profileNeedsReview=profileBase.display_name!==(storedUser?.display_name??null)||profileBase.email!==(storedUser?.email??null);
+  const changeAvatar = async (file: File | null) => {
+    setAvatarError(''); setAvatarBusy(true);
+    try {
+      if (file) {
+        const result = await uploadAvatar(file);
+        const current = getStoredUser();
+        if (current) setStoredUser({ ...current, avatar_path: result.avatar_path });
+      } else {
+        await deleteAvatar();
+        const current = getStoredUser();
+        if (current) setStoredUser({ ...current, avatar_path: null });
+      }
+    } catch (error) { setAvatarError(error instanceof Error ? error.message : 'Avatar change failed'); }
+    finally { setAvatarBusy(false); }
+  };
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -88,6 +106,18 @@ export default function SettingsPage() {
         <main className="space-y-6 min-w-0">
           <section id="profile" className="scroll-mt-6 bg-surface border border-border rounded-md p-5 md:p-6">
             <div className="flex items-start gap-3 mb-5"><div className="w-9 h-9 rounded-sm bg-accent/10 text-accent flex items-center justify-center shrink-0"><User size={18} /></div><div><h3 className="font-semibold">Profile</h3><p className="text-sm text-text-secondary mt-1">How your identity appears across the laboratory.</p></div></div>
+            <div className="flex items-center gap-4 mb-5 max-w-2xl">
+              <UserAvatar user={storedUser} size={64} />
+              <div className="flex flex-col gap-1.5">
+                <label className={`inline-flex items-center justify-center gap-2 px-3 py-2 bg-surface-raised border border-border rounded-sm text-sm text-text-primary hover:border-accent transition-colors cursor-pointer w-fit ${avatarBusy ? 'opacity-50 pointer-events-none' : ''}`}>
+                  {avatarBusy ? 'Updating…' : storedUser?.avatar_path ? 'Change picture' : 'Add picture'}
+                  <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={avatarBusy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void changeAvatar(file); }} />
+                </label>
+                {storedUser?.avatar_path && <button type="button" disabled={avatarBusy} onClick={() => void changeAvatar(null)} className="text-xs text-text-secondary hover:text-status-danger transition-colors text-left w-fit">Remove picture</button>}
+              </div>
+            </div>
+            {avatarError && <p role="alert" className="text-sm text-status-danger mb-4 max-w-2xl">{avatarError}</p>}
+            <p className="text-xs text-text-secondary mb-5 max-w-2xl">Profile picture: JPEG, PNG, or WebP up to 2 MB. Shown instead of initials when set.</p>
             <form onSubmit={saveProfile} className="grid md:grid-cols-2 gap-4 max-w-2xl">
               <label className="text-sm text-text-secondary">Username<input value={storedUser?.username || ''} readOnly aria-readonly="true" className={`${inputClass} mt-1 opacity-60 cursor-not-allowed`} /></label>
               <label className="text-sm text-text-secondary">Role<input value={storedUser?.role || ''} readOnly aria-readonly="true" className={`${inputClass} mt-1 opacity-60 cursor-not-allowed capitalize`} /></label>

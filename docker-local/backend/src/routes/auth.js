@@ -54,13 +54,13 @@ router.post('/login', loginRateLimit(), async (req, res) => {
   const { username, password } = req.body;
   if (!username || !password) return res.status(400).json({ error: 'username and password are required' });
   try {
-    const result = await pool.query('SELECT id, username, password_hash, role, display_name, email, created_at, is_active, credential_version FROM users WHERE username = $1', [username.trim()]);
+    const result = await pool.query('SELECT id, username, password_hash, role, display_name, email, avatar_path, created_at, is_active, credential_version FROM users WHERE username = $1', [username.trim()]);
     if (!result.rowCount) { await writeAuditLog({ req, action: 'LOGIN_FAILED', entityType: 'auth', metadata: { username: String(username).trim(), reason: 'unknown_user' } }); return res.status(401).json({ error: 'Invalid credentials' }); }
     const user = result.rows[0]; const validPassword = await bcrypt.compare(password, user.password_hash);
     if (!validPassword) { await writeAuditLog({ req, action: 'LOGIN_FAILED', entityType: 'auth', entityId: user.id, metadata: { username: user.username, reason: 'invalid_password' } }); return res.status(401).json({ error: 'Invalid credentials' }); }
     if (!user.is_active) { await writeAuditLog({ req, action: 'LOGIN_FAILED', entityType: 'auth', entityId: user.id, metadata: { username: user.username, reason: 'account_disabled' } }); return res.status(403).json({ error: 'Account is disabled' }); }
     await pool.query('UPDATE users SET last_login_at = now() WHERE id = $1', [user.id]);
-    const safeUser = { id: user.id, username: user.username, role: user.role, display_name:user.display_name,email:user.email,created_at: user.created_at, is_active: user.is_active };
+    const safeUser = { id: user.id, username: user.username, role: user.role, display_name:user.display_name,email:user.email,avatar_path:user.avatar_path,created_at: user.created_at, is_active: user.is_active };
     const session = await issueToken(user); await writeAuditLog({ req, actorUserId: user.id, action: 'LOGIN', entityType: 'auth', entityId: user.id, metadata: { username: user.username } });
     res.json({ user: safeUser, ...session });
   } catch (err) { console.error(err); res.status(500).json({ error: 'Login failed' }); }
@@ -83,7 +83,7 @@ router.put('/session-policy',authenticateToken,requireRole('admin'),async(req,re
 });
 
 router.get('/me', authenticateToken, async (req, res) => {
-  try { const result = await pool.query('SELECT id, username, role, display_name, email, created_at, is_active, last_login_at FROM users WHERE id = $1', [req.user.userId]); if (!result.rowCount) return res.status(404).json({ error: 'User not found' }); res.json({ user: result.rows[0] }); }
+  try { const result = await pool.query('SELECT id, username, role, display_name, email, avatar_path, created_at, is_active, last_login_at FROM users WHERE id = $1', [req.user.userId]); if (!result.rowCount) return res.status(404).json({ error: 'User not found' }); res.json({ user: result.rows[0] }); }
   catch (err) { console.error(err); res.status(500).json({ error: 'Failed to get current user' }); }
 });
 
@@ -105,7 +105,7 @@ router.patch('/me/profile', authenticateToken, async (req, res) => {
   const client=await pool.connect();try {
     await client.query('BEGIN');const before=(await client.query('SELECT display_name,email FROM users WHERE id=$1 FOR UPDATE',[req.user.userId])).rows[0];if(!before)throw Object.assign(Error('User not found'),{status:404});
     await applyAccountProfile(client,{change_id:randomUUID(),entity_type:'account_profile',entity_id:req.user.userId,operation:'update',payload:{profile:{display_name:displayName||null,email},expected_before:before},__credential_version:req.user.credentialVersion,__device_id:'legacy-online-profile'},req.user);
-    const result=await client.query('SELECT id,username,role,display_name,email,created_at,is_active,last_login_at FROM users WHERE id=$1',[req.user.userId]);await client.query('COMMIT');res.json({user:result.rows[0]});
+    const result=await client.query('SELECT id,username,role,display_name,email,avatar_path,created_at,is_active,last_login_at FROM users WHERE id=$1',[req.user.userId]);await client.query('COMMIT');res.json({user:result.rows[0]});
   }catch(err){await client.query('ROLLBACK').catch(()=>{});if(err.code==='23505')return res.status(409).json({error:'Email address already exists'});if(err.status)return res.status(err.status).json({error:{code:err.code,message:err.message}});console.error(err);res.status(500).json({error:'Failed to update profile'});}finally{client.release();}
 });
 

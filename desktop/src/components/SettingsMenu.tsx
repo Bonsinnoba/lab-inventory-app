@@ -3,7 +3,8 @@ import { useTheme } from '../contexts/ThemeContext';
 import { Sun, Moon, X } from 'lucide-react';
 import { ColorTheme, themeNames } from '../lib/themes';
 import { useEffect, useState } from 'react';
-import { changePassword, getStoredUser, setStoredUser, updateProfile } from '../api/auth';
+import { changePassword, deleteAvatar, getStoredUser, setStoredUser, updateProfile, uploadAvatar } from '../api/auth';
+import UserAvatar from './UserAvatar';
 
 interface SettingsMenuProps {
   onClose: () => void;
@@ -25,6 +26,8 @@ export default function SettingsMenu({ onClose }: SettingsMenuProps) {
   const [profileMessage, setProfileMessage] = useState('');
   const [profileError, setProfileError] = useState('');
   const [savingProfile, setSavingProfile] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const [avatarError, setAvatarError] = useState('');
   const profileNeedsReview=profileBase.display_name!==(storedUser?.display_name??null)||profileBase.email!==(storedUser?.email??null);
 
   useEffect(() => {
@@ -67,6 +70,26 @@ export default function SettingsMenu({ onClose }: SettingsMenuProps) {
       setPasswordError(error instanceof Error ? error.message : 'Failed to update password');
     } finally {
       setSavingPassword(false);
+    }
+  };
+
+  const changeAvatar = async (file: File | null) => {
+    setAvatarError('');
+    setAvatarBusy(true);
+    try {
+      if (file) {
+        const result = await uploadAvatar(file);
+        const current = getStoredUser();
+        if (current) setStoredUser({ ...current, avatar_path: result.avatar_path });
+      } else {
+        await deleteAvatar();
+        const current = getStoredUser();
+        if (current) setStoredUser({ ...current, avatar_path: null });
+      }
+    } catch (error) {
+      setAvatarError(error instanceof Error ? error.message : 'Avatar change failed');
+    } finally {
+      setAvatarBusy(false);
     }
   };
 
@@ -158,6 +181,18 @@ export default function SettingsMenu({ onClose }: SettingsMenuProps) {
 
         <form onSubmit={saveProfile} className="mb-6 border-t border-border pt-5 space-y-3">
           <label className="block text-text-secondary text-sm">Profile</label>
+          <div className="flex items-center gap-3">
+            <UserAvatar user={storedUser} size={56} />
+            <div className="flex flex-col gap-1.5">
+              <label className={`px-3 py-1.5 bg-surface-raised border border-border rounded-sm text-xs text-text-primary hover:border-accent transition-colors text-center cursor-pointer ${avatarBusy ? 'opacity-50 pointer-events-none' : ''}`}>
+                {avatarBusy ? 'Updating…' : storedUser?.avatar_path ? 'Change picture' : 'Add picture'}
+                <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden" disabled={avatarBusy} onChange={(event) => { const file = event.target.files?.[0]; event.target.value = ''; if (file) void changeAvatar(file); }} />
+              </label>
+              {storedUser?.avatar_path && <button type="button" disabled={avatarBusy} onClick={() => void changeAvatar(null)} className="px-3 py-1.5 text-xs text-text-secondary hover:text-status-danger transition-colors text-center">Remove</button>}
+            </div>
+          </div>
+          {avatarError && <p className="text-xs text-status-danger">{avatarError}</p>}
+          <p className="text-[11px] text-text-secondary">JPEG, PNG, or WebP up to 2 MB. Shown instead of initials when set.</p>
           <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} placeholder="Display name" maxLength={120} className="w-full px-3 py-2 bg-bg border border-border rounded-sm text-sm text-text-primary focus:outline-none focus:border-accent" />
           <input type="email" value={email} onChange={(event) => setEmail(event.target.value)} placeholder="Email address" maxLength={254} className="w-full px-3 py-2 bg-bg border border-border rounded-sm text-sm text-text-primary focus:outline-none focus:border-accent" />
           {profileError && <p className="text-xs text-status-danger">{profileError}</p>}

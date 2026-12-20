@@ -39,6 +39,8 @@ function WiringWindow({ entry, zIndex, onActivate, onMinimize, onClose, onSaved 
   const [closing, setClosing] = useState(false);
   const [theme, setTheme] = useState<'light' | 'dark'>(() => { try { const saved = localStorage.getItem('labos.wiring.theme'); if (saved === 'light' || saved === 'dark') return saved; return resolvedThemeMode(normalizeTheme(JSON.parse(localStorage.getItem('lab-inventory-theme') || 'null'))); } catch { return 'dark'; } });
   const saveRef = useRef<(() => Promise<boolean>) | null>(null);
+  const undoRef = useRef<(() => void) | null>(null);
+  const [saving, setSaving] = useState(false);
   const previousRect = useRef<Rect | null>(null);
   const section = useRef<HTMLElement>(null);
   const gesture = useRef<{ x: number; y: number; rect: Rect; edge: Edge | 'move' } | null>(null);
@@ -96,6 +98,11 @@ function WiringWindow({ entry, zIndex, onActivate, onMinimize, onClose, onSaved 
     try { localStorage.setItem('labos.wiring.theme', next); } catch { /* preference is optional */ }
     return next;
   });
+  const saveNow = async () => {
+    if (saving || closing) return;
+    setSaving(true);
+    try { await saveRef.current?.(); } finally { setSaving(false); }
+  };
   const pointer = { onPointerMove: move, onPointerUp: end, onPointerCancel: end };
   return <section ref={section} data-wiring-window={entry.resource.id} role="dialog" aria-modal="false" aria-label={`Wiring editor for ${name}`} tabIndex={-1}
     className={`wiring-window-theme-${theme} fixed flex min-h-0 min-w-0 flex-col rounded-xl border border-border bg-surface text-text-primary shadow-2xl outline-none`}
@@ -113,12 +120,14 @@ function WiringWindow({ entry, zIndex, onActivate, onMinimize, onClose, onSaved 
       }}>
       <CircuitBoard size={16} className="shrink-0 text-accent" />
       <h2 className="min-w-0 flex-1 truncate text-xs font-semibold">{name}<span className="ml-2 font-normal text-text-secondary">{closing ? 'Saving before close…' : dirty ? 'Unsaved changes' : 'Wiring editor'}</span></h2>
+      <button type="button" aria-label="Undo" title="Undo" className="rounded px-2 py-1 text-xs hover:bg-surface-raised disabled:opacity-50" disabled={closing} onClick={() => undoRef.current?.()}>Undo</button>
+      <button type="button" aria-label={saving ? 'Saving wiring editor' : 'Save wiring editor'} title={dirty ? 'Save' : 'Saved'} className="rounded px-2 py-1 text-xs hover:bg-surface-raised disabled:opacity-50" disabled={saving || closing || !dirty} onClick={() => void saveNow()}>{saving ? 'Saving…' : 'Save'}</button>
       <button type="button" aria-label={`Switch to ${theme === 'dark' ? 'light' : 'dark'} editor theme`} title={`Switch to ${theme === 'dark' ? 'light' : 'dark'} theme`} className="rounded p-1.5 hover:bg-surface-raised" onClick={toggleTheme}>{theme === 'dark' ? <Sun size={15}/> : <Moon size={15}/>}</button>
       <button type="button" aria-label="Minimize wiring editor" title="Minimize" className="rounded p-1.5 hover:bg-surface-raised" onClick={onMinimize}><Minus size={15}/></button>
       <button type="button" aria-label={expanded ? 'Restore window size' : 'Expand wiring editor'} title={expanded ? 'Restore size' : 'Expand'} className="rounded p-1.5 hover:bg-surface-raised" onClick={toggleExpanded}>{expanded ? <Minimize2 size={15}/> : <Maximize2 size={15}/>}</button>
       <button type="button" aria-label={closing ? 'Saving wiring editor' : 'Save and close wiring editor'} title={dirty ? 'Save and close' : 'Close'} className="rounded p-1.5 hover:bg-surface-raised disabled:opacity-50" disabled={closing} onClick={() => void close()}><X size={15}/></button>
     </header>
-    <WiringEditor resource={entry.resource} onDirtyChange={setDirty} onResourceSaved={onSaved} onSaveReady={save => { saveRef.current = save; }} />
+    <WiringEditor resource={entry.resource} onDirtyChange={setDirty} onResourceSaved={onSaved} onSaveReady={save => { saveRef.current = save; }} onUndoReady={undo => { undoRef.current = undo; }} />
     {!expanded && (['n','ne','e','se','s','sw','w','nw'] as Edge[]).map(edge => <div key={edge} aria-hidden="true" className="absolute touch-none" style={{ cursor: `${edge}-resize`, ...(edge.includes('n') ? { top: -3 } : edge.includes('s') ? { bottom: -3 } : { top: 10, bottom: 10 }), ...(edge.includes('w') ? { left: -3 } : edge.includes('e') ? { right: -3 } : { left: 10, right: 10 }), ...(edge.length === 2 ? { width: 12, height: 12 } : edge === 'n' || edge === 's' ? { height: 6 } : { width: 6 }) }} onPointerDown={event => start(event, edge)} {...pointer} />)}
   </section>;
 }

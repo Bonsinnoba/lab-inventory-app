@@ -15,6 +15,7 @@ services:
       retries: 5
 
   labos-api:
+    image: labos-personal-v2-api:2.3.34
     build:
       context: ..
       dockerfile: deploy/Dockerfile.backend
@@ -30,7 +31,7 @@ services:
     environment:
       LABOS_AI_SECRET_DIR: /app/private
     ports:
-      - "${LABOS_HOST_BIND:-0.0.0.0}:${LABOS_HOST_PORT:-4000}:4000"
+      - "${LABOS_HOST_BIND:-0.0.0.0}:4010:4000"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
       interval: 30s

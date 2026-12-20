@@ -5,7 +5,7 @@ const fail=(status,code,message)=>{throw Object.assign(new Error(message),{statu
 const canonical=v=>Array.isArray(v)?v.map(canonical):v&&typeof v==='object'?Object.fromEntries(Object.keys(v).sort().map(k=>[k,canonical(v[k])])):v;
 const digest=value=>createHmac('sha256',config.jwtSecret).update(JSON.stringify(canonical(value))).digest('hex');
 export async function managementSnapshot(client,targetId=null){
- const rows=(await client.query(`SELECT u.id,u.username,u.role,u.is_active,u.last_login_at,u.created_at,u.password_hash,u.credential_version,
+ const rows=(await client.query(`SELECT u.id,u.username,u.role,u.is_active,u.last_login_at,u.created_at,u.avatar_path,u.password_hash,u.credential_version,
  COALESCE((SELECT jsonb_agg(jsonb_build_object('permission',o.permission,'effect',o.effect) ORDER BY o.permission) FROM user_permission_overrides o WHERE o.user_id=u.id),'[]'::jsonb) AS overrides
  FROM users u ${targetId?'WHERE u.id=$1':''} ORDER BY u.username`,targetId?[targetId]:[])).rows;
  return rows.map(row=>{const {password_hash,credential_version,overrides,...publicRow}=row;return {user:{...publicRow,management_etag:digest({id:row.id,username:row.username,role:row.role,is_active:row.is_active,password_hash,credential_version,overrides})},overrides};});

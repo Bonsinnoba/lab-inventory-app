@@ -42,7 +42,7 @@ const isLightHex = (hex: string) => { const n = parseInt(hex.slice(1), 16); retu
 
 type DragItem = { kind: 'board' | 'note' | 'junction'; id: string };
 
-export default function WiringEditor({ resource, onDirtyChange, onResourceSaved, onSaveReady }: { resource: Resource; onDirtyChange: (dirty: boolean) => void; onResourceSaved?: (resource: Resource) => void; onSaveReady?: (save: () => Promise<boolean>) => void }) {
+export default function WiringEditor({ resource, onDirtyChange, onResourceSaved, onSaveReady, onUndoReady }: { resource: Resource; onDirtyChange: (dirty: boolean) => void; onResourceSaved?: (resource: Resource) => void; onSaveReady?: (save: () => Promise<boolean>) => void; onUndoReady?: (undo: () => void) => void }) {
   const qc = useQueryClient();
   const benchOwnerId = captureAccountSession()?.accountId ?? 'local';
   const current = useRef(resource);
@@ -164,6 +164,7 @@ export default function WiringEditor({ resource, onDirtyChange, onResourceSaved,
     finally { setBusy(false); }
   };
   useEffect(() => { onSaveReady?.(save); });
+  useEffect(() => { onUndoReady?.(undo); });
   useEffect(() => { try { localStorage.setItem('labos.wiring.showGrid', String(showGrid)); } catch { /* preference is optional */ } }, [showGrid]);
   const openHistory = async () => {
     setShowHistory(true); setHistoryError('');
@@ -599,7 +600,6 @@ export default function WiringEditor({ resource, onDirtyChange, onResourceSaved,
         <button className={`${button} shrink-0 whitespace-nowrap`} title="Import wiring text" disabled={!doc} onClick={() => { setImportDialog(true); setImportPreview(null); }}>Import</button>
         <select aria-label="Standard boards" className={`${field} max-w-36 shrink-0`} value="" disabled={!doc} onChange={e => { const p = PRESETS.find(x => x.name === e.target.value); if (p) place(presetBoard(p)); }}><option value="">Standard boards</option>{PRESETS.map(p => <option key={p.name}>{p.name}</option>)}</select>
         {library.length > 0 && <select aria-label="My boards" className={`${field} max-w-28 shrink-0`} value="" disabled={!doc} onChange={e => place(library.find(b => b.name === e.target.value))}><option value="">My boards</option>{library.map(b => <option key={b.name}>{b.name}</option>)}</select>}
-        <button className={`${button} shrink-0`} title="Undo" aria-label="Undo" disabled={!doc} onClick={undo}>Undo</button>
         <button className={`${button} shrink-0`} title="Duplicate selected" disabled={!doc || (!boardId && !selectedBoardIds.length && !noteId && !selectedNoteIds.length)} onClick={duplicateSelection}>Duplicate</button>
         <button className={`${button} shrink-0`} title="Delete selected" disabled={!doc || (!boardId && !selectedBoardIds.length && !wireId && !junctionId && !selectedJunctionIds.length && !noteId && !selectedNoteIds.length)} onClick={deleteSelection}>Delete</button>
         <label className="flex shrink-0 items-center gap-1 px-1 text-[10px]" title="Snap to grid"><input className="h-3 w-3" type="checkbox" checked={snapToGrid} onChange={e => setSnapToGrid(e.target.checked)} />Snap</label>
@@ -612,7 +612,6 @@ export default function WiringEditor({ resource, onDirtyChange, onResourceSaved,
         <button className={`${button} shrink-0`} title="Toggle dotted background" aria-label="Toggle dotted background" aria-pressed={showGrid} onClick={() => setShowGrid(value => !value)}><Grid size={13}/></button>
         <button className={`${button} shrink-0`} aria-label="Zoom out" title="Zoom out" onClick={() => setZoom(z => Math.max(0.25, z - 0.2))}>−</button>
         <button className={`${button} shrink-0`} aria-label="Zoom in" title="Zoom in" onClick={() => setZoom(z => Math.min(2, z + 0.2))}>+</button>
-        <button className={`${button} shrink-0 whitespace-nowrap`} disabled={!dirty || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</button>
         {deleteConfirm && <span role="alert" className="flex items-center gap-1 text-xs">Delete selected and connected wires? <button className={button} onClick={deleteSelection}>Confirm delete</button><button className={button} onClick={() => setDeleteConfirm(false)}>Cancel</button></span>}
       </div>
       {showBench && doc && <div className="absolute inset-0 z-[60] flex items-center justify-center bg-black/70 p-4"><section role="dialog" aria-modal="false" aria-labelledby="wiring-bench-title" className="w-full max-w-3xl space-y-5 rounded-xl border border-border bg-surface p-6 shadow-2xl"><header className="flex items-start"><div className="mr-auto"><h2 id="wiring-bench-title" className="text-xl font-semibold">Bench build</h2><p className="mt-1 text-sm text-text-secondary">{resource.name.replace(/\.wiring\.json$/i, '')} · {completedBenchCount} of {benchSteps.length} connections complete</p></div><button className={button} onClick={() => setShowBench(false)}>Close</button></header>{benchStep ? <><div className="rounded-xl border border-border p-6"><p className="text-xs text-text-secondary">Connection {Math.min(benchIndex + 1, benchSteps.length)} of {benchSteps.length}</p><p className="my-5 text-2xl font-semibold leading-relaxed">{benchStep.instruction}</p><div className="flex items-center gap-3"><span aria-hidden className="h-6 w-6 rounded-full border border-border" style={{ backgroundColor: benchStep.color }} /><code className="text-sm">{wiringBenchColorName(benchStep.color)} · {benchStep.color}</code></div><label className="mt-6 flex items-center gap-3 text-base"><input type="checkbox" className="h-5 w-5" checked={benchDone.includes(benchStep.id)} onChange={() => toggleBenchStep(benchStep.id)} />Mark this connection complete</label></div><div className="flex items-center gap-3"><button className={button} disabled={benchIndex <= 0} onClick={() => setBenchIndex(index => Math.max(0, index - 1))}>Previous</button><button className={`${button} ml-auto`} disabled={benchIndex >= benchSteps.length || (benchIndex === benchSteps.length - 1 && !benchStep?.id)} onClick={() => setBenchIndex(index => Math.min(benchSteps.length, index + 1))}>Next</button></div></> : <div className="space-y-3 rounded-xl border border-status-success p-6"><p className="text-lg font-semibold">Build complete</p><p className="text-sm text-text-secondary">Every wire in this diagram is marked complete.</p></div>}</section></div>}
