@@ -412,21 +412,6 @@ button:active:not(:disabled), a:active { transform:translateY(1px); }
 [data-linked-record] { outline: 2px solid var(--color-accent) !important; outline-offset: -2px; }
 tr[data-linked-record] { background: color-mix(in srgb, var(--color-accent) 12%, var(--color-surface)); }
 
-.resource-filters { container: resource-filters / inline-size; }
-.resource-filter-grid { grid-template-columns: minmax(0, 1fr); }
-.resource-filter-grid > label { min-width: 0; }
-@container resource-filters (min-width: 21rem) {
-  .resource-filter-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .resource-filter-search { grid-column: span 2; }
-}
-@container resource-filters (min-width: 35rem) {
-  .resource-filter-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@container resource-filters (min-width: 58rem) {
-  .resource-filter-grid { grid-template-columns: minmax(0, 1.5fr) repeat(4, minmax(0, 1fr)); }
-  .resource-filter-search { grid-column: auto; }
-}
-
 .ledger-filter-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr));

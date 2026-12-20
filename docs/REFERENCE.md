@@ -2,7 +2,7 @@
 
 Updated: 2026-12-19. Progress lives only in [PLAN](PLAN.md); evidence in [WORK_LOG](WORK_LOG.md). This file records current contracts, operations and website content, not a competing task list.
 
-Latest built installer is `desktop/src-tauri/target/release/bundle/nsis/LabOS V2_2.3.31_x64-setup.exe` (34,271,934 bytes, SHA-256 `ED14E30208D85B000092F47E28809B7F16BA331304FA60A56B1D7054E3A1CF55`). Personal Lab desktop 2.3.31 was installed on 2026-12-19; see the [work log](WORK_LOG.md) for executable and profile preservation evidence. The app reopened responsively on Settings > Local containers. The server was unavailable and was not updated.
+Latest built installer is `desktop/src-tauri/target/release/bundle/nsis/LabOS V2_2.3.31_x64-setup.exe` (34,271,934 bytes, SHA-256 `ED14E30208D85B000092F47E28809B7F16BA331304FA60A56B1D7054E3A1CF55`). Personal Lab desktop 2.3.31 was installed on 2026-12-19; see the [work log](WORK_LOG.md) for executable and profile preservation evidence. The app reopened responsively on Settings > Local containers. The server API was subsequently rebuilt as `labos-personal-v2-api:2.3.31` and is healthy on `127.0.0.1:4010`; see the [work log](WORK_LOG.md).
 
 ## Daily-use repairs (personal 2.3.22)
 

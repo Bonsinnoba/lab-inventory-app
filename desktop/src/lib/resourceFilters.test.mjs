@@ -3,8 +3,9 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-const exports={};vm.runInNewContext(ts.transpileModule(readFileSync(new URL('./resourceFilters.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports});
-const {filterResources,emptyResourceFilters}=exports;
+const load=(name)=>{const module={exports:{}};const require=(id)=>id==='./resourceDisplay'?load('resourceDisplay'):(()=>{throw new Error('unexpected import '+id)})();vm.runInNewContext(ts.transpileModule(readFileSync(new URL('./'+name+'.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,{exports:module.exports,require,module});return module.exports;};
+const exports=load('resourceFilters');
+const {filterResources,emptyResourceFilters,countHiddenInventoryPhotos}=exports;
 const row=(id,fields={})=>({id,name:id,kind:'file',file_type:'pdf',created_at:'',...fields});
 const ids=(rows,filters={},notes=[])=>Array.from(filterResources(rows,notes,{...emptyResourceFilters,...filters}),row=>row.id);
 test('released copies are hidden offline and can be revealed by the online-only filter',()=>{
@@ -42,4 +43,26 @@ test('inventory photos stay out of the library but remain available under invent
  assert.deepEqual(ids(rows,{type:'image'}),['image']);
  assert.deepEqual(ids(rows,{attachment:'item'}),['photo','document']);
  assert.equal(JSON.stringify(rows),before);
+});
+
+test('item photos can be shown with the "including item photos" attachment option',()=>{
+ const rows=[row('photo',{file_type:'image',item_id:'item'}),row('document',{item_id:'item'}),row('image',{file_type:'image'})];
+ assert.deepEqual(ids(rows,{attachment:'with-photos'}).sort(),['document','image','photo']);
+ assert.ok(!ids(rows,{attachment:'all'}).includes('photo'));
+});
+
+test('hidden item photos are counted only while the default attachment filter hides them',()=>{
+ const rows=[row('p1',{file_type:'image',item_id:'item'}),row('p2',{file_type:'image',item_id:'item'}),row('document',{item_id:'item'}),row('image',{file_type:'image'})];
+ const count=filters=>countHiddenInventoryPhotos(rows,[],{...emptyResourceFilters,...filters});
+ assert.equal(count({}),2);
+ assert.equal(count({attachment:'with-photos'}),0);
+ assert.equal(count({attachment:'item'}),0);
+ assert.equal(count({search:'p1'}),1);
+});
+
+test('wiring diagrams form their own type and are not matched by Text',()=>{
+ const rows=[row('diagram',{name:'board.wiring.json',file_type:'text'}),row('notes',{name:'notes.txt',file_type:'text'}),row('doc',{file_type:'document'})];
+ assert.deepEqual(ids(rows,{type:'wiring'}),['diagram']);
+ assert.deepEqual(ids(rows,{type:'text'}),['notes']);
+ assert.deepEqual(ids(rows,{type:'document'}),['doc']);
 });
