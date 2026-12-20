@@ -1,7 +1,9 @@
-import { wireColor, type Board, type PinRef, type WiringDiagram, type Wire } from './wiring-format.ts';
+import { endpointLabel, isJunctionRef, wireColor, type Board, type PinRef, type WiringDiagram, type Wire, type WireEndpoint } from './wiring-format.ts';
+import { deriveWiringNets } from './wiring-nets.ts';
 
 const COLORS: Record<string, string> = { red: '#dc2626', blue: '#2563eb', green: '#16a34a', yellow: '#eab308', orange: '#ea580c', purple: '#9333ea', black: '#111827', white: '#f9fafb' };
 const pinKey = (ref: PinRef) => JSON.stringify([ref.board, ref.pin]);
+const endpointKey = (endpoint: WireEndpoint) => isJunctionRef(endpoint) ? `j:${endpoint.junction}` : pinKey(endpoint);
 
 function resolveEndpoint(raw: string, boards: Board[]): { ref?: PinRef; error?: string } {
   const matches: Array<{ board: Board; pinName: string }> = [];
@@ -13,25 +15,30 @@ function resolveEndpoint(raw: string, boards: Board[]): { ref?: PinRef; error?: 
   return { error: `pin not found for “${raw}”` };
 }
 
+// Wire lines name junction endpoints "Junction Jn"; a trailing "# Nets" comment
+// section lists the pin set on each net so junction diagrams stay readable.
+// Import reads only "Board.Pin -> Board.Pin" lines: it never creates junctions
+// and never removes existing ones (junction lines are reported, not imported).
 export function wiringText(diagram: WiringDiagram): string {
   const rows = diagram.wires.map(wire => {
-    const endpoint = (ref: PinRef) => {
-      const board = diagram.boards.find(item => item.id === ref.board), pin = board?.pins.find(item => item.id === ref.pin);
-      return `${board?.name ?? ref.board}.${pin?.name ?? ref.pin}`;
-    };
     const color = Object.entries(COLORS).find(([, hex]) => hex.toLowerCase() === wire.color.toLowerCase())?.[0] ?? wire.color;
-    return `${endpoint(wire.from)} -> ${endpoint(wire.to)}${color ? ` (${color})` : ''}`;
+    return `${endpointLabel(diagram, wire.from)} -> ${endpointLabel(diagram, wire.to)}${color ? ` (${color})` : ''}`;
   });
-  return rows.join('\n');
+  const nets = deriveWiringNets(diagram)
+    .map(net => ({ name: net.name, pins: net.pins.map(ref => endpointLabel(diagram, ref)), junctions: net.junctions.length }))
+    .filter(net => net.junctions > 0 && net.pins.length > 1);
+  if (!nets.length) return rows.join('\n');
+  return [...rows, '', '# Nets (pins joined through junctions)', ...nets.map(net => `# ${net.name}: ${net.pins.join(' + ')}`)].join('\n');
 }
 
 export function importWiringText(diagram: WiringDiagram, text: string, makeId: () => string = () => crypto.randomUUID()): { wires: Wire[]; issues: string[] } {
   const wires: Wire[] = [], issues: string[] = [];
-  const existingPairs = new Set(diagram.wires.map(wire => [pinKey(wire.from), pinKey(wire.to)].sort().join('|')));
+  const existingPairs = new Set(diagram.wires.map(wire => [endpointKey(wire.from), endpointKey(wire.to)].sort().join('|')));
   for (const [index, line] of text.split(/\r?\n/).entries()) {
     const value = line.trim(); if (!value || value.startsWith('#')) continue;
     const match = value.match(/^(.+?)\s*->\s*(.+?)(?:\s+\(([^()]*)\))?$/);
     if (!match) { issues.push(`Line ${index + 1}: use Board.Pin -> Board.Pin (colour)`); continue; }
+    if (/^Junction J/i.test(match[1].trim()) || /^Junction J/i.test(match[2].trim())) { issues.push(`Line ${index + 1}: junction endpoints cannot be imported`); continue; }
     const from = resolveEndpoint(match[1].trim(), diagram.boards), to = resolveEndpoint(match[2].trim(), diagram.boards);
     if (from.error || to.error) { issues.push(`Line ${index + 1}: ${[from.error, to.error].filter(Boolean).join('; ')}`); continue; }
     if (pinKey(from.ref!) === pinKey(to.ref!)) { issues.push(`Line ${index + 1}: a pin cannot connect to itself`); continue; }

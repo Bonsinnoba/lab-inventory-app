@@ -1,4 +1,4 @@
-import type { WiringDiagram, Wire } from './wiring-format.ts';
+import { isJunctionRef, junctionLabel, type WiringDiagram, type Wire } from './wiring-format.ts';
 
 export interface WiringBenchStep {
   id: string;
@@ -19,8 +19,11 @@ export function wiringBenchSteps(diagram: WiringDiagram): WiringBenchStep[] {
     return `${board.name} ${pin.name}`;
   };
   const describe = (wire: Wire): WiringBenchStep => {
-    const from = pinName(wire.from.board, wire.from.pin);
-    const to = pinName(wire.to.board, wire.to.pin);
+    const label = (endpoint: Wire['from']) => isJunctionRef(endpoint)
+      ? `join point ${junctionLabel(diagram, endpoint.junction)}`
+      : pinName(endpoint.board, endpoint.pin);
+    const from = label(wire.from);
+    const to = label(wire.to);
     return { id: wire.id, from, to, color: wire.color, instruction: `Connect ${from} to ${to} using ${wiringBenchColorName(wire.color)} wire.` };
   };
   return diagram.wires.map(describe);

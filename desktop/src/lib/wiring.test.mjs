@@ -29,7 +29,7 @@ test('wiring format rejects duplicate IDs, self wires, duplicate pairs, invalid 
   assert.throws(() => validate(duplicatePair), /already wired/);
   const badColour = base(); badColour.wires[0].color = 'green';
   assert.throws(() => validate(badColour), /colour/);
-  const futureVersion = base(); futureVersion.version = 2;
+  const futureVersion = base(); futureVersion.version = 3;
   assert.throws(() => validate(futureVersion), /different app version/);
 });
 
@@ -90,6 +90,21 @@ test('nets derive connected components, retain names, and apply colour to every 
   const named = setWiringNet(diagram, net.id, { name: 'I2C_SDA', color: '#16a34a' });
   assert.equal(deriveWiringNets(named)[0].name, 'I2C_SDA');
   assert.deepEqual(named.wires.map(w => w.color), ['#16a34a', '#16a34a']);
+});
+
+test('changing a net colour preserves all other wires', () => {
+  const diagram = base();
+  diagram.boards[0].pins.push({ id: 'a3', name: 'D3', side: 'right' });
+  diagram.boards[1].pins.push({ id: 'b2', name: 'GND', side: 'right' });
+  diagram.boards[0].pins.push({ id: 'a4', name: 'D4', side: 'right' });
+  diagram.wires.push({ id: 'w2', from: { board: 'b', pin: 'b1' }, to: { board: 'a', pin: 'a3' }, color: '#2563eb' });
+  diagram.wires.push({ id: 'w3', from: { board: 'b', pin: 'b2' }, to: { board: 'a', pin: 'a4' }, color: '#ef4444' });
+  assert.equal(diagram.wires.length, 3);
+  const [net] = deriveWiringNets(diagram);
+  const updated = setWiringNet(diagram, net.id, { color: '#16a34a' });
+  assert.equal(updated.wires.length, 3, 'all wires must be preserved when changing net colour');
+  assert.deepEqual(updated.wires.map(w => w.id), ['w1', 'w2', 'w3'], 'wire IDs must be preserved');
+  assert.equal(updated.wires.find(w => w.id === 'w3')?.color, '#ef4444', 'wire outside the target net must keep its original colour');
 });
 
 test('advisory checks identify power shorts, voltage conflicts, tied outputs, and unconnected power pins', () => {

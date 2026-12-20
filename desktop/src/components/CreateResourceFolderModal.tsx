@@ -20,7 +20,7 @@ export default function CreateResourceFolderModal({parentId,directory='',onClose
   finally{setBusy(false);}
  }
  return <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/70 p-4"><form onSubmit={e=>void save(e)} role="dialog" aria-modal="true" aria-labelledby="create-folder-title" className="w-full max-w-md rounded-lg border border-border bg-surface p-5 shadow-2xl">
-  <h3 id="create-folder-title" className="text-lg font-semibold">New folder</h3><p className="mt-1 text-sm text-text-secondary">Saved on this PC and queued for synchronization. Folders can be empty.</p>
+  <h3 id="create-folder-title" className="text-lg font-semibold">New folder</h3><p className="mt-1 text-sm text-text-secondary">DOWNLOADED and queued for synchronization. Folders can be empty.</p>
   <label className="mt-4 block text-sm">Folder name<input autoFocus value={name} onChange={e=>setName(e.target.value)} disabled={busy} maxLength={200} className="mt-1 block w-full rounded border border-border bg-surface-raised px-3 py-2"/></label>
   {error&&<p role="alert" className="mt-3 text-sm text-status-danger">{error}</p>}
   <div className="mt-5 flex justify-end gap-2"><button type="button" disabled={busy} onClick={onClose} className="rounded border border-border px-3 py-2 text-sm">Cancel</button><button type="submit" disabled={busy||!name.trim()} className="rounded bg-accent px-3 py-2 text-sm text-bg disabled:opacity-50">{busy?'Saving…':'Create folder'}</button></div>

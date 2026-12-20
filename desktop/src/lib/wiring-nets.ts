@@ -1,24 +1,32 @@
-import { guessType, type Pin, type PinRef, type WiringDiagram, type WiringNetMetadata, type Wire } from './wiring-format.ts';
+import { endpointKey, guessType, isJunctionRef, type JunctionRef, type Pin, type PinRef, type WiringDiagram, type WiringNetMetadata, type Wire, type WireEndpoint } from './wiring-format.ts';
 
-export interface WiringNet { id: string; name: string; color?: string; pins: PinRef[]; wires: Wire[] }
+export interface WiringNet { id: string; name: string; color?: string; pins: PinRef[]; junctions: JunctionRef[]; wires: Wire[] }
 export interface WiringCheck { id: string; netId?: string; message: string }
-const refKey = (ref: PinRef) => JSON.stringify([ref.board, ref.pin]);
+const pinRefKey = (ref: PinRef) => JSON.stringify([ref.board, ref.pin]);
 
 export function deriveWiringNets(diagram: WiringDiagram): WiringNet[] {
-  const parent = new Map<string, string>(), refs = new Map<string, PinRef>();
+  const parent = new Map<string, string>(), endpoints = new Map<string, WireEndpoint>();
   const find = (key: string): string => { const current = parent.get(key); if (!current) { parent.set(key, key); return key; } if (current !== key) parent.set(key, find(current)); return parent.get(key)!; };
-  const union = (a: PinRef, b: PinRef) => { const ak = refKey(a), bk = refKey(b); refs.set(ak, a); refs.set(bk, b); const ar = find(ak), br = find(bk); if (ar !== br) parent.set(ar < br ? br : ar, ar < br ? ar : br); };
+  const union = (a: WireEndpoint, b: WireEndpoint) => { const ak = endpointKey(a), bk = endpointKey(b); endpoints.set(ak, a); endpoints.set(bk, b); const ar = find(ak), br = find(bk); if (ar !== br) parent.set(ar < br ? br : ar, ar < br ? ar : br); };
   for (const wire of diagram.wires) union(wire.from, wire.to);
-  const groups = new Map<string, { pins: PinRef[]; wires: Wire[] }>();
-  for (const [key, ref] of refs) { const root = find(key); const group = groups.get(root) ?? { pins: [], wires: [] }; group.pins.push(ref); groups.set(root, group); }
-  for (const wire of diagram.wires) { const group = groups.get(find(refKey(wire.from))); if (group) group.wires.push(wire); }
+  const groups = new Map<string, { pins: PinRef[]; junctions: JunctionRef[]; wires: Wire[] }>();
+  for (const [key, endpoint] of endpoints) {
+    const root = find(key);
+    const group = groups.get(root) ?? { pins: [], junctions: [], wires: [] };
+    if (isJunctionRef(endpoint)) group.junctions.push(endpoint); else group.pins.push(endpoint);
+    groups.set(root, group);
+  }
+  for (const wire of diagram.wires) { const group = groups.get(find(endpointKey(wire.from))); if (group) group.wires.push(wire); }
   const metadata = new Map((diagram.nets ?? []).map(net => [net.id, net]));
   return [...groups.values()].map(group => {
-    group.pins.sort((a, b) => refKey(a).localeCompare(refKey(b)));
+    group.pins.sort((a, b) => pinRefKey(a).localeCompare(pinRefKey(b)));
+    group.junctions.sort((a, b) => a.junction.localeCompare(b.junction));
     group.wires.sort((a, b) => a.id.localeCompare(b.id));
-    const id = `net:${encodeURIComponent(refKey(group.pins[0]))}`;
+    const first = group.pins[0] ? pinRefKey(group.pins[0]) : endpointKey(group.junctions[0]);
+    const id = `net:${encodeURIComponent(first)}`;
     const saved = metadata.get(id);
-    return { id, name: saved?.name ?? `Net ${group.pins[0].board}.${group.pins[0].pin}`, ...(saved?.color ? { color: saved.color } : {}), ...group };
+    const fallback = group.pins[0] ? `Net ${group.pins[0].board}.${group.pins[0].pin}` : 'Net (junctions only)';
+    return { id, name: saved?.name ?? fallback, ...(saved?.color ? { color: saved.color } : {}), ...group };
   }).sort((a, b) => a.id.localeCompare(b.id));
 }
 
@@ -32,7 +40,7 @@ export function setWiringNet(diagram: WiringDiagram, netId: string, patch: Parti
   metadata.set(netId, nextNet);
   const validIds = new Set(deriveWiringNets(diagram).map(candidate => candidate.id));
   const nets = [...metadata.values()].filter(item => validIds.has(item.id));
-  const wires = patch.color ? net.wires.map(wire => ({ ...wire, color: patch.color! })) : diagram.wires;
+  const wires = patch.color ? diagram.wires.map(wire => net.wires.some(nw => nw.id === wire.id) ? { ...wire, color: patch.color! } : wire) : diagram.wires;
   return { ...diagram, nets, wires };
 }
 
@@ -47,9 +55,9 @@ function nameFor(diagram: WiringDiagram, ref: PinRef): string {
 export function wiringChecks(diagram: WiringDiagram): WiringCheck[] {
   const checks: WiringCheck[] = [];
   const connected = new Set<string>();
-  for (const wire of diagram.wires) { connected.add(refKey(wire.from)); connected.add(refKey(wire.to)); }
+  for (const wire of diagram.wires) for (const endpoint of [wire.from, wire.to]) if (!isJunctionRef(endpoint)) connected.add(pinRefKey(endpoint));
   for (const board of diagram.boards) for (const pin of board.pins) {
-    if (!connected.has(refKey({ board: board.id, pin: pin.id })) && (pin.type ?? guessType(pin.name)) === 'power') checks.push({ id: `power-unconnected:${board.id}:${pin.id}`, message: `${board.name}.${pin.name} power pin is not connected.` });
+    if (!connected.has(pinRefKey({ board: board.id, pin: pin.id })) && (pin.type ?? guessType(pin.name)) === 'power') checks.push({ id: `power-unconnected:${board.id}:${pin.id}`, message: `${board.name}.${pin.name} power pin is not connected.` });
   }
   for (const net of deriveWiringNets(diagram)) {
     const pins = net.pins.map(ref => ({ ref, pin: pinFor(diagram, ref) })).filter((item): item is { ref: PinRef; pin: Pin } => !!item.pin);

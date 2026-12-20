@@ -1,0 +1,31 @@
+{
+  "name": "lab-inventory-backend",
+  "version": "2.2.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js",
+    "migrate": "node src/run-migration.js",
+    "check": "node -e \"const {execFileSync}=require('child_process'); const {globSync}=require('fs'); for (const f of globSync('src/**/*.js')) execFileSync(process.execPath,['--check',f],{stdio:'inherit'});\"",
+    "test:security-baseline": "node --test src/middleware/permissions.test.js src/middleware/visibility.test.js src/middleware/resource-visibility.test.js src/middleware/project-visibility.test.js src/routes/context.test.js src/routes/notes-visibility.test.js src/routes/sync-visibility.test.js src/routes/sync-engineering-scope.test.js src/routes/knowledge-visibility.test.js src/routes/engineering-visibility.test.js",
+    "test:project-integration": "node --test src/project-canvas-contract.test.js src/project-edit-patch.test.js src/project-planning-intents.test.js src/project-review-authority.test.js src/project-review-decision.test.js src/project-work-http.test.js src/project-work-attachment.test.js src/reservation-stock.test.js src/resource-content-edit.test.js"
+  },
+  "dependencies": {
+    "@google/genai": "^2.16.0",
+    "@turbodocx/html-to-docx": "1.23.1",
+    "bcrypt": "^6.0.0",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5",
+    "express": "^4.19.2",
+    "htmlparser2": "10.1.0",
+    "jsonwebtoken": "^9.0.3",
+    "mammoth": "^1.11.0",
+    "multer": "^2.0.0",
+    "pg": "^8.12.0"
+  },
+  "devDependencies": {
+    "@types/bcrypt": "^6.0.0",
+    "@types/jsonwebtoken": "^9.0.10"
+  }
+}

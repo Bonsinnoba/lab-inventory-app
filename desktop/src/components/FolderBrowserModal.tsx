@@ -60,7 +60,7 @@ export default function FolderBrowserModal({folderResourceId,onClose,onOpenResou
    const resource=byId.get(id);
    if(!resource)return null;
    return <>
-     {resource.local_copy?.state==='released'&&<span className="text-xs text-text-secondary">Online only</span>}
+     {resource.local_copy?.state==='released'&&<span className="text-xs text-text-secondary">ONLINE_ONLY</span>}
      <ResourceCopyAction resource={resource} reachable={reachable} onDelete={canDelete?async()=>{
        await deleteResource(id);
        if(mounted.current)setManifest(current=>current&&({...current,files:current.files.filter(file=>file.id!==id)}));

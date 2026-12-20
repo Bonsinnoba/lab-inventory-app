@@ -24,7 +24,7 @@ export default function ResourceFilters({value,onChange,projects,projectError,no
   ...(value.type!=='all'?[{field:'type' as const,label:`Type: ${TYPES.find(([id])=>id===value.type)?.[1]??value.type}`}]:[]),
   ...(value.project!=='all'?[{field:'project' as const,label:`Project: ${projectName(value.project)}`}]:[]),
   ...(value.attachment!=='all'?[{field:'attachment' as const,label:ATTACHMENTS.find(([id])=>id===value.attachment)?.[1]??value.attachment}]:[]),
-  ...(value.availability!=='all'?[{field:'availability' as const,label:value.availability==='local'?'On this PC':'Online only'}]:[]),
+  ...(value.availability!=='all'?[{field:'availability' as const,label:value.availability==='local'?'LOCAL':'ONLINE_ONLY'}]:[]),
  ];
  const control='w-full min-w-0 rounded-sm border border-border bg-surface px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-accent/40';
  const select=(label:string,field:keyof Filters,children:ReactNode)=><label className="block text-xs text-text-secondary">{label}<select value={value[field]} onChange={event=>change(field,event.target.value)} className={`${control} mt-1`}>{children}</select></label>;
@@ -45,7 +45,7 @@ export default function ResourceFilters({value,onChange,projects,projectError,no
      </>)}
      {select('Attachment','attachment',ATTACHMENTS.map(([id,label])=><option key={id} value={id}>{label}</option>))}
      {select('Availability','availability',<>
-      <option value="all">All availability</option><option value="local" disabled={!desktop}>Available on this PC</option>{desktop&&<option value="online-only">Online only</option>}
+      <option value="all">All availability</option><option value="local" disabled={!desktop}>LOCAL</option>{desktop&&<option value="online-only">ONLINE_ONLY</option>}
      </>)}
      <div className="flex justify-between"><button type="button" onClick={()=>onChange({...emptyResourceFilters,search:value.search})} className="rounded px-2 py-1 text-xs text-accent hover:bg-surface-raised">Reset filters</button><button type="button" onClick={()=>setOpen(false)} className="rounded px-2 py-1 text-xs hover:bg-surface-raised">Done</button></div>
     </div>}

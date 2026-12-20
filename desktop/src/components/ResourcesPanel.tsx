@@ -35,7 +35,7 @@ export default function ResourcesPanel({ parent }: ResourcesPanelProps) {
     onSuccess: () => {
       void invalidateResourceAttachments(queryClient);
       setUploadProgress(null);
-      showToast(isLocalResourceRuntime()?'Saved on this PC — pending sync':'File uploaded');
+      showToast(isLocalResourceRuntime()?'DOWNLOADED':'File uploaded');
     },
     onError: (err: any) => {
       setUploadProgress(null);

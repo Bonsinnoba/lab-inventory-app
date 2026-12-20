@@ -1,4 +1,4 @@
-import type { Board, Side } from './wiring-format';
+import type { Board, Side } from './wiring-format.ts';
 
 interface Preset { name: string; width: number; pins: Partial<Record<Side, string>>; notes?: string; color?: string; i2cAddress?: string } // comma-separated names, in order
 
