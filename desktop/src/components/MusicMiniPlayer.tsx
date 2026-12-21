@@ -8,8 +8,8 @@ interface Props {
 
 /**
  * MusicMiniPlayer is a read-only minimized widget that displays the current
- * music playback state. It does not own audio focus - the main MusicPlayer/MusicDock
- * components handle focus acquisition. This component only polls the DOM to sync
+ * music playback state. It does not own audio focus - the main MusicDock
+ * component handles focus acquisition. This component only polls the DOM to sync
  * state and proxies button clicks to the main player.
  */
 export default function MusicMiniPlayer({ onRestore, onClose }: Props) {

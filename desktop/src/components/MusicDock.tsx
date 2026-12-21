@@ -6,6 +6,7 @@ import { useMusicDefaults } from '../hooks/useMusicDefaults';
 import { useMusicTransport } from '../hooks/useMusicTransport';
 import MusicLibraryBrowser from './MusicLibraryBrowser';
 import { addMusicIds, deleteMusicTrack, musicLibrary, musicRead, musicWrite, updateMusicTags, updateMusicArtwork, nextQueueTrack, shuffleMusicIds, normalizeMusicQueue, uniqueMusicIds } from '../lib/musicLibrary';
+import { playSource as flowPlaySource } from '../lib/musicFlow';
 import type { MusicQueue, MusicState, MusicTrack, MusicPlaylist, StoredMusicTrack } from '../lib/musicLibrary';
 interface Props {
     onClose: () => void;
@@ -235,34 +236,28 @@ export default function MusicDock({ onClose, onMinimize, onRestore, minimized = 
         const updated = addMusicIds(q, ids, where, tracks);
         change({ ...s, queues: s.queues.map(item => item.id === q!.id ? updated : item) });
     }
-    function source(name: string, key: string, ids: string[], mode: 'resume' | 'replace' | 'merge', shuffled = false) {
-        let s = stateRef.current, q = s.queues.find(q => q.sourceKey === key);
-        const unique = shuffled ? shuffleMusicIds(uniqueMusicIds(ids, tracks)) : uniqueMusicIds(ids, tracks);
-        if (!unique.length)
-            return;
-        if (!q) {
-            q = { id: crypto.randomUUID(), name, sourceKey: key, trackIds: [], currentId: null, position: 0, shuffle: false, repeat: 'off' };
-            s = { ...s, queues: [...s.queues, q] };
-        }
-        if (mode === 'replace')
-            q = { ...q, trackIds: unique, currentId: unique[0], position: 0, shuffle: shuffled };
-        if (mode === 'merge')
-            q = addMusicIds(q, unique, 'end', tracks);
-        if (!q.currentId)
-            q = { ...q, currentId: q.trackIds[0] || null, position: 0 };
-        const same = s.activeId === q.id && currentId === q.currentId;
+    function playSourceFlow(name: string, key: string, ids: string[], shuffled = false) {
+        const result = flowPlaySource(stateRef.current, { name, key, ids, shuffled }, tracks);
+        if (result.outcome === 'empty')
+            return null;
+        const before = stateRef.current, beforeQueue = before.queues.find(q => q.id === before.activeId);
         wanted.current = true;
-        change({ ...s, activeId: q.id, queues: s.queues.map(item => item.id === q!.id ? q! : item) }, true);
-        if (same && loaded.id !== q.currentId) setSelectionVersion(value=>value+1);
-        if (same && loaded.id === q.currentId) {
-            wanted.current = false;
-            if (mode === 'replace' && audio.current) {
-                audio.current.currentTime = 0;
-                positionRef.current = 0;
-                setPosition(0);
+        change(result.state, true);
+        const after = stateRef.current, afterQueue = after.queues.find(q => q.id === after.activeId);
+        if (before.activeId === after.activeId && beforeQueue?.currentId === afterQueue?.currentId) {
+            if (loaded.id === afterQueue?.currentId) {
+                wanted.current = false;
+                if (result.outcome !== 'resumed' && audio.current) {
+                    audio.current.currentTime = 0;
+                    positionRef.current = 0;
+                    setPosition(0);
+                }
+                playback.transport.current?.play();
             }
-            playback.transport.current?.play();
+            else
+                setSelectionVersion(value => value + 1);
         }
+        return { outcome: result.outcome, undo: result.undo };
     }
     function advance(ended = false) {
         const q = stateRef.current.queues.find(q => q.id === stateRef.current.activeId);
@@ -328,9 +323,9 @@ export default function MusicDock({ onClose, onMinimize, onRestore, minimized = 
         seek.current = null;
     } }} onEnded={e => { if (e.currentTarget.ended)
         advance(true); }}/>;
-    const actions = useRef({ load, change, playTrack, source, enqueue, remove });
-    actions.current = { load, change, playTrack, source, enqueue, remove };
-    const browserActions = useMemo(() => ({ reload: () => actions.current.load(), change: (s: MusicState) => actions.current.change(s), play: (id: string, q?: string) => actions.current.playTrack(id, q), source: (name: string, key: string, ids: string[], mode: 'resume' | 'replace' | 'merge', shuffled?: boolean) => actions.current.source(name, key, ids, mode, shuffled), enqueue: (ids: string[], where: 'next' | 'end') => actions.current.enqueue(ids, where), remove: (id: string) => actions.current.remove(id), onNowPlaying:()=>{setLibraryOpen(false);window.requestAnimationFrame(()=>libraryToggle.current?.focus());} }), []);
+    const actions = useRef({ load, change, playTrack, playSourceFlow, enqueue, remove });
+    actions.current = { load, change, playTrack, playSourceFlow, enqueue, remove };
+    const browserActions = useMemo(() => ({ reload: () => actions.current.load(), change: (s: MusicState) => actions.current.change(s), play: (id: string, q?: string) => actions.current.playTrack(id, q), playSource: (name: string, key: string, ids: string[], shuffled?: boolean) => actions.current.playSourceFlow(name, key, ids, shuffled), enqueue: (ids: string[], where: 'next' | 'end') => actions.current.enqueue(ids, where), remove: (id: string) => actions.current.remove(id) }), []);
     if (minimized)
         return <div className="fixed right-[68px] bottom-5 z-[80] group" aria-label="Minimized music player"><div className="absolute right-0 bottom-full mb-2 pointer-events-none opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-150"><div className="rounded-lg border border-border bg-surface-raised px-3 py-2 shadow-xl whitespace-nowrap"><div className="text-[10px] uppercase tracking-[0.16em] text-text-secondary">Music</div><div className="text-xs font-semibold max-w-48 truncate">{current?.title || current?.name || 'Nothing playing'}</div></div></div><button type="button" onClick={onRestore} className="relative w-12 h-12 rounded-full border border-border bg-surface-raised text-text-primary shadow-xl flex items-center justify-center hover:bg-surface focus:outline-none focus:ring-2 focus:ring-accent/60" title="Restore music player" aria-label="Restore music player"><Music2 size={19}/>{playing && <span className="absolute -right-0.5 -top-0.5 w-3 h-3 rounded-full bg-accent border-2 border-surface-raised" aria-hidden="true"/>}</button>{audioElement}</div>;
     return <section className={`music-player-shell relative min-h-0 flex flex-col bg-surface ${libraryOpen ? 'is-library-open' : ''}`} aria-label="Music player">
@@ -342,13 +337,12 @@ export default function MusicDock({ onClose, onMinimize, onRestore, minimized = 
       </div>
       {libraryOpen && <button type="button" className="music-current-strip" onClick={returnToPlayer} aria-label="Return to now playing"><span className="music-current-glyph"><Music2 size={16}/></span><span className="music-current-copy"><strong>{current?.title||current?.name||'Nothing playing'}</strong><span>{current?.artist||active?.name||'Choose music from your library'}</span></span><span className="music-status-label">{playing?'Playing':'Paused'}</span></button>}
       <div className="music-transport music-progress-row mt-3 flex w-full items-center gap-2 text-[10px] tabular-nums text-text-secondary"><span>{fmt(position)}</span><input aria-label="Track progress" className="min-w-0 flex-1 accent-current" type="range" min="0" max={duration || 0} step="0.1" value={Math.min(position, duration || 0)} onChange={e => { const v = Number(e.target.value); setPosition(v); positionRef.current = v; if (audio.current)
-        audio.current.currentTime = v; }}/><span>{fmt(duration)}</span></div>
+        audio.current.currentTime = v; }}/><span>{fmt(duration)}</span>{libraryOpen && <span className="music-inline-volume" title="Volume"><Volume2 size={12}/><input aria-label="Volume" type="range" min="0" max="1" step="0.01" value={volume} onChange={e => setVolume(Number(e.target.value))}/></span>}</div>
       <div className="music-transport music-transport-controls mt-3 flex w-full items-center justify-between"><button type="button" onClick={() => setShuffle(v => !v)} className={`flex h-8 w-8 items-center justify-center rounded-full hover:bg-surface-raised ${shuffle ? 'text-accent' : 'text-text-secondary'}`} aria-label="Toggle shuffle"><Shuffle size={15}/></button><button type="button" onClick={previous} disabled={!currentId} className="flex h-9 w-9 items-center justify-center rounded-full text-text-primary hover:bg-surface-raised disabled:opacity-40" aria-label="Previous track"><SkipBack size={17} fill="currentColor"/></button><button type="button" onClick={toggle} disabled={!current} className="flex h-12 w-12 items-center justify-center rounded-full border border-border bg-surface-raised text-text-primary shadow-md hover:bg-surface disabled:opacity-40" aria-label={playing ? 'Pause' : 'Play'}>{playing ? <Pause size={19} fill="currentColor"/> : <Play size={19} fill="currentColor"/>}</button><button type="button" onClick={() => advance(false)} disabled={!currentId} className="flex h-9 w-9 items-center justify-center rounded-full text-text-primary hover:bg-surface-raised disabled:opacity-40" aria-label="Next track"><SkipForward size={17} fill="currentColor"/></button><button type="button" onClick={() => setRepeat(r => r === 'off' ? 'all' : r === 'all' ? 'one' : 'off')} className={`flex h-8 w-8 items-center justify-center rounded-full hover:bg-surface-raised ${repeat !== 'off' ? 'text-accent' : 'text-text-secondary'}`} aria-label="Toggle repeat">{repeat === 'one' ? <Repeat1 size={15}/> : <Repeat size={15}/>}</button></div>
     </div>
     <button ref={libraryToggle} type="button" onClick={() => setLibraryOpen(value => !value)} aria-expanded={libraryOpen} aria-controls="music-library-popup" aria-label={libraryOpen ? 'Close music library' : 'Open music library'} className="music-library-toggle absolute bottom-2 right-2 z-30 flex h-8 w-8 items-center justify-center rounded-full border border-border bg-surface-raised text-text-secondary shadow-sm hover:text-text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/60"><ChevronUp size={17} className={`transition-transform duration-200 ${libraryOpen ? 'rotate-180' : ''}`}/></button>
     <div id="music-library-popup" aria-hidden={!libraryOpen} className={`music-library-popup flex min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-2xl ${libraryOpen ? 'is-open' : ''}`}>
       <MusicLibraryBrowser tracks={tracks} playlists={playlists} state={state} currentId={currentId} loading={loading} error={error} isPlaying={playing} {...browserActions}/>
-      {libraryOpen && volumeControl}
     </div>
     {!libraryOpen && <div className="music-volume-dock mt-auto">{volumeControl}</div>}
     {audioElement}
