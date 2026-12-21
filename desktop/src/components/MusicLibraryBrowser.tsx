@@ -1,6 +1,6 @@
 import IncrementalLoader from './IncrementalLoader';
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Check, ChevronDown, ChevronRight, ChevronUp, FolderOpen, GripVertical, Headphones, Library, ListMusic, Loader2, MoreHorizontal, Music2, Play, Plus, Search, ShieldCheck, Shuffle, Trash2, Undo2, Upload, X } from 'lucide-react';
+import { ArrowLeft, Check, ChevronDown, ChevronRight, ChevronUp, FolderOpen, GripVertical, Headphones, Library, ListMusic, Loader2, MoreHorizontal, Music2, Play, Plus, Search, Shuffle, Trash2, Undo2, Upload, X } from 'lucide-react';
 import { useToast } from '../contexts/ToastContext';
 import { deleteMusicPlaylist, deleteMusicTrack, identifyExistingMusic, insertMusic, moveMusicId, musicContentId, musicFolderEntries, musicRead, musicWrite, uniqueMusicIds } from '../lib/musicLibrary';
 import { droppedMusicFiles, pickedMusicFiles, type MusicImportFile } from '../lib/musicImport';
@@ -182,6 +182,7 @@ function MusicLibraryBrowser(p: Props) {
                     await identifyExistingMusic(old[i], await musicContentId(stored.blob, controller.signal));
             }
             const roots = new Map<string, string>();
+            const folderToIds = new Map<string, string[]>();
             for (let i = 0; i < supported.length; i++) {
                 controller.signal.throwIfAborted();
                 const { file, path: relative } = supported[i];
@@ -195,12 +196,28 @@ function MusicLibraryBrowser(p: Props) {
                 const id = crypto.randomUUID();
                 const contentId = await musicContentId(file, controller.signal);
                 controller.signal.throwIfAborted();
-                if (await insertMusic({ id, name: file.name, blob: file, contentId, addedAt: Date.now(), lastModified: file.lastModified, collectionId, collectionName: folder, relativePath: parts.length > 1 ? parts.slice(1).join('/') : file.name })) {
+                const result = await insertMusic({ id, name: file.name, blob: file, contentId, addedAt: Date.now(), lastModified: file.lastModified, collectionId, collectionName: folder, relativePath: parts.length > 1 ? parts.slice(1).join('/') : file.name });
+                if (result.added) {
                     imported++;
-                    addedIds.push(id);
-                }
-                else
+                } else {
                     duplicates++;
+                }
+                const ids = folderToIds.get(folder) || [];
+                ids.push(result.id);
+                folderToIds.set(folder, ids);
+            }
+            // Create or update playlists for each folder
+            for (const [folderName, ids] of folderToIds.entries()) {
+                const existingPlaylist = p.playlists.find(p => p.name === folderName);
+                if (existingPlaylist) {
+                    // Update existing playlist: sync with current folder contents
+                    const updatedTrackIds = ids;
+                    await musicWrite('playlists', { ...existingPlaylist, trackIds: updatedTrackIds });
+                } else {
+                    // Create new playlist for this folder
+                    const newPlaylist = { id: crypto.randomUUID(), name: folderName, trackIds: ids, createdAt: Date.now() };
+                    await musicWrite('playlists', newPlaylist);
+                }
             }
             if (alive.current && importToken.current === token)
                 setImportResult({ added: imported, duplicates, skipped, stopped: false, addedIds, token });
@@ -282,9 +299,6 @@ function MusicLibraryBrowser(p: Props) {
                     <input type="text" placeholder="Search library…" value={search} onChange={event => setSearch(event.target.value)} aria-label="Search music" />
                     {search && <button type="button" onClick={() => setSearch('')} aria-label="Clear music search"><X size={13} /></button>}
                 </div>
-                <span className="music-local-badge" title="Your music is stored on this device"><ShieldCheck size={11} /> Local</span>
-            </div>
-            <div className="music-add-row">
                 <div className="music-add-menu-container">
                     <button type="button" className="music-add-button" disabled={importBusy} aria-haspopup="menu" aria-expanded={menuOpenId === '__add__'} onClick={() => setMenuOpenId(menuOpenId === '__add__' ? null : '__add__')}>
                         <Plus size={14} /><span>Add music</span><ChevronDown size={11} />

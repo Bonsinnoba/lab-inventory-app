@@ -52,5 +52,6 @@ export async function moveDownloadToMusic(id: string, title: string, ready: bool
   const contentId = await musicContentId(blob);
   check();
   const name = title.replace(/\.mp3$/i, '').trim() || 'Downloaded audio';
-  return insertMusic({id:crypto.randomUUID(), name:`${name}.mp3`, title:name, blob, contentId, addedAt:Date.now()}, check);
+  await insertMusic({id:crypto.randomUUID(), name:`${name}.mp3`, title:name, blob, contentId, addedAt:Date.now()}, check);
+  return true;
 }
